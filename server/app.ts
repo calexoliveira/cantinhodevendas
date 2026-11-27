@@ -457,6 +457,8 @@ app.post('/api/auth/register', authLimit, asyncRoute(async (req, res) => {
   const client = await pool.connect();
   const token = randomBytes(32).toString('hex');
   let userId: string;
+  const referralCode = req.body.referralCode ? req.body.referralCode.toUpperCase() : undefined;
+  
   try {
     await client.query('BEGIN');
     userId = randomUUID();
@@ -473,6 +475,26 @@ app.post('/api/auth/register', authLimit, asyncRoute(async (req, res) => {
           data.storeWebsite ?? null, data.storeSocialLinks ?? []],
       );
     }
+    
+    // Handle referral if provided
+    if (referralCode) {
+      const referral = await client.query<{ id: string }>(
+        `UPDATE referrals SET referred_user_id = $1, status = $2, registered_at = NOW()
+         WHERE referral_code = $3 AND status = $4
+         RETURNING id`,
+        [userId, 'registered', referralCode, 'pending'],
+      );
+      
+      if (referral.rowCount) {
+        // Create referral reward for the referrer
+        await client.query(
+          `INSERT INTO referral_rewards (referral_id, reward_amount, created_at)
+           VALUES ($1, $2, NOW())`,
+          [referral.rows[0].id, 50], // 50 points as default reward
+        );
+      }
+    }
+    
     await client.query(insertSessionSql, [hashToken(token), userId]);
     await client.query('COMMIT');
   } catch (error) {
@@ -624,6 +646,170 @@ app.patch('/api/stores/profile', asyncRoute(async (req, res) => {
     return;
   }
   res.json({ user: { ...user, ...parsed.data } });
+}));
+
+app.post('/api/auth/convert-to-merchant', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  if (user.accountType === 'merchant') {
+    res.status(409).json({ error: 'Esta conta já é de um lojista.' });
+    return;
+  }
+  const parsed = z.object({
+    storeName: z.string().trim().min(1).max(120),
+    businessAddress: z.string().trim().min(1).max(500),
+    storeLogo: storeProfileSchema.shape.storeLogo.optional(),
+    storeWebsite: storeProfileSchema.shape.storeWebsite.optional(),
+    storeSocialLinks: storeProfileSchema.shape.storeSocialLinks.optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados da loja inválidos.' });
+    return;
+  }
+  const data = parsed.data;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('UPDATE users SET account_type = $1 WHERE id = $2', ['merchant', user.id]);
+    await client.query(
+      'INSERT INTO stores (id, owner_id, name, address, logo, website, social_links) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      [randomUUID(), user.id, data.storeName, data.businessAddress, data.storeLogo ?? null,
+        data.storeWebsite ?? null, data.storeSocialLinks ?? []],
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+  const result = await pool.query<UserRow>(`${userQuery} WHERE u.id = $1`, [user.id]);
+  res.json({ user: result.rows[0] });
+}));
+
+app.post('/api/stores', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  if (user.accountType !== 'merchant') {
+    res.status(403).json({ error: 'Apenas lojistas podem criar lojas.' });
+    return;
+  }
+  const parsed = z.object({
+    name: z.string().trim().min(1).max(120),
+    address: z.string().trim().min(1).max(500),
+    logo: storeProfileSchema.shape.storeLogo.optional(),
+    website: storeProfileSchema.shape.storeWebsite.optional(),
+    socialLinks: storeProfileSchema.shape.storeSocialLinks.optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados da loja inválidos.' });
+    return;
+  }
+  const data = parsed.data;
+  const storeId = randomUUID();
+  await pool.query(
+    'INSERT INTO stores (id, owner_id, name, address, logo, website, social_links) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+    [storeId, user.id, data.name, data.address, data.logo ?? null, data.website ?? null, data.socialLinks ?? []],
+  );
+  res.status(201).json({
+    id: storeId,
+    name: data.name,
+    address: data.address,
+    logo: data.logo ?? null,
+    website: data.website ?? null,
+    socialLinks: data.socialLinks ?? [],
+    isApproved: false,
+  });
+}));
+
+app.get('/api/merchant/stores', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  if (user.accountType !== 'merchant') {
+    res.status(403).json({ error: 'Apenas lojistas podem acessar isso.' });
+    return;
+  }
+  const result = await pool.query(
+    `SELECT id, name, address, logo, website, social_links AS "socialLinks", is_approved AS "isApproved", created_at AS "createdAt"
+     FROM stores WHERE owner_id = $1 ORDER BY created_at DESC, id DESC`,
+    [user.id],
+  );
+  res.json(result.rows);
+}));
+
+app.patch('/api/stores/:storeId', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  if (user.accountType !== 'merchant') {
+    res.status(403).json({ error: 'Apenas lojistas podem fazer isso.' });
+    return;
+  }
+  const storeId = z.string().uuid().safeParse(req.params.storeId);
+  if (!storeId.success) {
+    res.status(400).json({ error: 'Loja inválida.' });
+    return;
+  }
+  const parsed = z.object({
+    name: z.string().trim().min(1).max(120).optional(),
+    address: z.string().trim().min(1).max(500).optional(),
+    logo: storeProfileSchema.shape.storeLogo.optional(),
+    website: storeProfileSchema.shape.storeWebsite.optional(),
+    socialLinks: storeProfileSchema.shape.storeSocialLinks.optional(),
+  }).safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Dados da loja inválidos.' });
+    return;
+  }
+  const data = parsed.data;
+  const updateFields: string[] = [];
+  const updateValues: unknown[] = [];
+  let paramIndex = 1;
+  if (data.name !== undefined) {
+    updateFields.push(`name = $${paramIndex++}`);
+    updateValues.push(data.name);
+  }
+  if (data.address !== undefined) {
+    updateFields.push(`address = $${paramIndex++}`);
+    updateValues.push(data.address);
+  }
+  if (data.logo !== undefined) {
+    updateFields.push(`logo = $${paramIndex++}`);
+    updateValues.push(data.logo ?? null);
+  }
+  if (data.website !== undefined) {
+    updateFields.push(`website = $${paramIndex++}`);
+    updateValues.push(data.website ?? null);
+  }
+  if (data.socialLinks !== undefined) {
+    updateFields.push(`social_links = $${paramIndex++}`);
+    updateValues.push(data.socialLinks ?? []);
+  }
+  if (updateFields.length === 0) {
+    res.status(400).json({ error: 'Nenhum campo para atualizar.' });
+    return;
+  }
+  updateValues.push(storeId.data, user.id);
+  const result = await pool.query(
+    `UPDATE stores SET ${updateFields.join(', ')} WHERE id = $${paramIndex + 1} AND owner_id = $${paramIndex + 2} RETURNING id, name, address, logo, website, social_links AS "socialLinks", is_approved AS "isApproved"`,
+    updateValues,
+  );
+  if (!result.rowCount) {
+    res.status(404).json({ error: 'Loja não encontrada ou você não tem permissão para editá-la.' });
+    return;
+  }
+  res.json(result.rows[0]);
 }));
 
 app.get('/api/products', asyncRoute(async (_req, res) => {
@@ -804,6 +990,201 @@ app.delete('/api/products/:id', asyncRoute(async (req, res) => {
     return;
   }
   res.status(204).end();
+}));
+
+// Referral System Endpoints
+
+// POST /api/referrals - Create a referral link for the current user
+app.post('/api/referrals', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+
+  // Generate a unique referral code
+  const referralCode = `REF${randomUUID().slice(0, 8).toUpperCase()}`;
+
+  // Insert referral record
+  const result = await pool.query<{ id: string; referral_code: string }>(
+    `INSERT INTO referrals (referrer_user_id, referral_code, status, created_at)
+     VALUES ($1, $2, $3, NOW())
+     RETURNING id, referral_code`,
+    [user.id, referralCode, 'pending'],
+  );
+
+  if (!result.rowCount) {
+    res.status(500).json({ error: 'Erro ao criar link de referência.' });
+    return;
+  }
+
+  res.status(201).json({
+    id: result.rows[0].id,
+    referralCode: result.rows[0].referral_code,
+    referralUrl: `${req.protocol}://${req.get('host')}/register?ref=${result.rows[0].referral_code}`,
+  });
+}));
+
+// GET /api/referrals - List user's referrals
+app.get('/api/referrals', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+
+  const result = await pool.query<{
+    id: string;
+    referral_code: string;
+    status: string;
+    referred_user_id: string | null;
+    referred_user_name: string | null;
+    referred_user_email: string | null;
+    created_at: string;
+    registered_at: string | null;
+  }>(
+    `SELECT r.id, r.referral_code, r.status, r.referred_user_id,
+            u.name as referred_user_name, u.email as referred_user_email,
+            r.created_at, r.registered_at
+     FROM referrals r
+     LEFT JOIN users u ON r.referred_user_id = u.id
+     WHERE r.referrer_user_id = $1
+     ORDER BY r.created_at DESC`,
+    [user.id],
+  );
+
+  res.json(result.rows.map(row => ({
+    id: row.id,
+    referralCode: row.referral_code,
+    status: row.status,
+    referredUser: row.referred_user_id ? {
+      id: row.referred_user_id,
+      name: row.referred_user_name,
+      email: row.referred_user_email,
+    } : null,
+    createdAt: row.created_at,
+    registeredAt: row.registered_at,
+  })));
+}));
+
+// GET /api/referrals/stats - Get referral statistics and rewards
+app.get('/api/referrals/stats', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+
+  const result = await pool.query<{
+    total_referrals: string;
+    pending_referrals: string;
+    completed_referrals: string;
+    total_rewards_earned: string;
+    pending_rewards: string;
+  }>(
+    `SELECT
+      COUNT(r.id)::text as total_referrals,
+      COUNT(CASE WHEN r.status = 'pending' THEN 1 END)::text as pending_referrals,
+      COUNT(CASE WHEN r.status = 'completed' THEN 1 END)::text as completed_referrals,
+      COALESCE(SUM(CASE WHEN rr.claimed_at IS NOT NULL THEN rr.reward_amount ELSE 0 END), 0)::text as total_rewards_earned,
+      COUNT(CASE WHEN rr.id IS NOT NULL AND rr.claimed_at IS NULL THEN 1 END)::text as pending_rewards
+     FROM referrals r
+     LEFT JOIN referral_rewards rr ON r.id = rr.referral_id
+     WHERE r.referrer_user_id = $1`,
+    [user.id],
+  );
+
+  if (result.rowCount === 0) {
+    res.json({
+      totalReferrals: 0,
+      pendingReferrals: 0,
+      completedReferrals: 0,
+      totalRewardsEarned: 0,
+      pendingRewards: 0,
+    });
+    return;
+  }
+
+  const stats = result.rows[0];
+  res.json({
+    totalReferrals: parseInt(stats.total_referrals, 10),
+    pendingReferrals: parseInt(stats.pending_referrals, 10),
+    completedReferrals: parseInt(stats.completed_referrals, 10),
+    totalRewardsEarned: parseFloat(stats.total_rewards_earned),
+    pendingRewards: parseInt(stats.pending_rewards, 10),
+  });
+}));
+
+// POST /api/referrals/claim - Claim pending referral rewards
+app.post('/api/referrals/claim', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+
+  const schema = z.object({
+    referralId: z.string().min(1),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'ID de referência inválido.' });
+    return;
+  }
+
+  // Get the referral reward
+  const reward = await pool.query<{ referral_id: string; reward_amount: number }>(
+    `SELECT rr.referral_id, rr.reward_amount
+     FROM referral_rewards rr
+     JOIN referrals r ON rr.referral_id = r.id
+     WHERE rr.id = $1 AND r.referrer_user_id = $2 AND rr.claimed_at IS NULL`,
+    [parsed.data.referralId, user.id],
+  );
+
+  if (!reward.rowCount) {
+    res.status(404).json({ error: 'Recompensa não encontrada ou já foi reivindicada.' });
+    return;
+  }
+
+  // Claim the reward
+  const claimed = await pool.query<{ id: string }>(
+    `UPDATE referral_rewards SET claimed_at = NOW() WHERE id = $1 RETURNING id`,
+    [parsed.data.referralId],
+  );
+
+  if (!claimed.rowCount) {
+    res.status(500).json({ error: 'Erro ao reivindicar recompensa.' });
+    return;
+  }
+
+  res.json({
+    message: 'Recompensa reivindicada com sucesso!',
+    rewardAmount: reward.rows[0].reward_amount,
+  });
+}));
+
+// GET /api/referrals/:referralCode/status - Check referral status (public endpoint)
+app.get('/api/referrals/:referralCode/status', asyncRoute(async (req, res) => {
+  const { referralCode } = req.params;
+
+  const result = await pool.query<{
+    status: string;
+    referred_user_id: string | null;
+  }>(
+    `SELECT status, referred_user_id FROM referrals WHERE referral_code = $1`,
+    [referralCode.toUpperCase()],
+  );
+
+  if (!result.rowCount) {
+    res.status(404).json({ error: 'Link de referência inválido.' });
+    return;
+  }
+
+  res.json({
+    status: result.rows[0].status,
+    isRegistered: result.rows[0].referred_user_id !== null,
+  });
 }));
 
 app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
