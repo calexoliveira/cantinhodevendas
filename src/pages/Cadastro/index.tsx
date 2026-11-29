@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import type { AccountType } from '../../context/AuthContext';
 import { useAuth } from '../../context/useAuth';
 import { errorMessage } from '../../api';
@@ -14,6 +14,8 @@ import {
 
 function Cadastro({ accountType }: { accountType: AccountType }) {
   const navigate = useNavigate();
+  const location = useLocation();
+  const referralCode = new URLSearchParams(location.search).get('ref')?.trim() || undefined;
   const { user, register } = useAuth();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -51,6 +53,7 @@ function Cadastro({ accountType }: { accountType: AccountType }) {
         name,
         email,
         password,
+        referralCode,
         accountType,
         documentNumber,
         phone,

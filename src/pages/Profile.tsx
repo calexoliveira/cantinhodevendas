@@ -5,6 +5,7 @@ import { MerchantStoresManager } from '../components/MerchantStoresManager';
 import { ReferralForm } from '../components/ReferralForm';
 import { ReferralStats } from '../components/ReferralStats';
 import { ReferralList } from '../components/ReferralList';
+import { SocialEngagement } from '../components/SocialEngagement';
 
 export function ProfilePage() {
   const auth = useAuth();
@@ -67,6 +68,10 @@ export function ProfilePage() {
             <MerchantStoresManager />
           </section>
         )}
+
+        <section className="profile-section">
+          <SocialEngagement />
+        </section>
 
         <section className="profile-section">
           <ReferralForm
@@ -156,6 +161,64 @@ export function ProfilePage() {
         .logout-section {
           margin-top: 30px;
           text-align: center;
+        }
+
+        .social-engagement h3 {
+          margin: 0 0 8px;
+          color: #333;
+          font-size: 20px;
+        }
+
+        .social-engagement-list {
+          display: grid;
+          grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+          gap: 12px;
+          margin-top: 18px;
+        }
+
+        .social-engagement-item {
+          border: 1px solid #ddd;
+          border-radius: 8px;
+          padding: 14px;
+          display: flex;
+          flex-direction: column;
+          gap: 10px;
+        }
+
+        .social-engagement-item > a {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          color: #222;
+          text-decoration: none;
+        }
+
+        .social-engagement-item svg {
+          width: 22px;
+          height: 22px;
+        }
+
+        .social-connect {
+          color: #1167b1;
+          font-weight: 600;
+          font-size: 13px;
+        }
+
+        .social-verified {
+          color: #237a3b;
+          display: flex;
+          align-items: center;
+          gap: 5px;
+          font-size: 13px;
+        }
+
+        .social-notice, .social-disclaimer {
+          color: #666;
+          font-size: 13px;
+        }
+
+        .social-disclaimer {
+          margin-top: 16px;
         }
 
         .btn {

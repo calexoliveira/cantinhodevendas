@@ -14,6 +14,7 @@ import { PainelLojista } from '../pages/Lojista';
 import { Lojistas } from '../pages/Lojistas';
 import { PedidoDetalhes, Pedidos } from '../pages/Pedidos';
 import { Produtos } from '../pages/Produtos';
+import { ProfilePage } from '../pages/Profile';
 import { Servicos } from '../pages/Servicos';
 
 export function AppRoutes() {
@@ -28,6 +29,7 @@ export function AppRoutes() {
       <Route path="/produtos/:id" element={<Detalhes />} />
       <Route path="/favoritos" element={<Favoritos />} />
       <Route path="/conta" element={<Conta />} />
+      <Route path="/perfil" element={<ProfilePage />} />
       <Route path="/pedidos" element={<Pedidos />} />
       <Route path="/pedidos/:id" element={<PedidoDetalhes />} />
       <Route path="/login" element={<Login />} />

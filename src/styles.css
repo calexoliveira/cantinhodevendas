@@ -179,27 +179,30 @@ a {
 .brand-image-frame {
   position: relative;
   display: block;
-  flex: 0 0 52px;
-  width: 52px;
-  height: 52px;
+  flex: 0 0 auto;
+  width: min(240px, 48vw);
+  height: 76px;
   overflow: hidden;
-  border-radius: 10px;
-  background: #fff;
+  border-radius: 0;
+  background: transparent;
 }
 
 .brand-image-frame img {
   position: absolute;
-  top: -37px;
-  left: 50%;
-  width: 150px;
-  max-width: none;
-  height: 150px;
-  transform: translateX(-50%);
+  top: 50%;
+  left: 0;
+  width: 100%;
+  height: auto;
+  transform: translateY(-50%);
 }
 
 .footer-brand-logo {
   color: #fff;
   justify-self: start;
+}
+
+.footer-brand-logo .brand-image-frame img {
+  filter: brightness(0) invert(1);
 }
 
 .nav-links {

@@ -70,6 +70,7 @@ const registrationSchema = z.object({
   name: z.string().trim().min(1).max(120),
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(8).max(72).refine((value) => !bcrypt.truncates(value), 'Senha longa demais.'),
+  referralCode: z.string().trim().max(20).transform((value) => value.toUpperCase()).optional(),
   accountType: z.enum(['customer', 'merchant']),
   documentNumber: z.string().max(32).refine(isValidBrazilianDocument, 'CPF ou CNPJ inválido.'),
   phone: z.string().trim().min(1).max(30),
@@ -151,6 +152,38 @@ const cookieOptions = {
   secure: process.env.NODE_ENV === 'production',
   path: '/api',
 };
+const youtubeOAuthConfig = () => {
+  const clientId = process.env.YOUTUBE_CLIENT_ID;
+  const clientSecret = process.env.YOUTUBE_CLIENT_SECRET;
+  const channelId = process.env.YOUTUBE_CHANNEL_ID;
+  const baseUrl = process.env.APP_BASE_URL;
+  if (!clientId || !clientSecret || !channelId || !baseUrl) return null;
+  if (!clientId.endsWith('.apps.googleusercontent.com')) return null;
+  if (!/^UC[\w-]{20,24}$/.test(channelId)) return null;
+  const parsedBaseUrl = z.string().url().safeParse(baseUrl);
+  if (!parsedBaseUrl.success || !/^https?:\/\//i.test(parsedBaseUrl.data)) return null;
+  return {
+    clientId,
+    clientSecret,
+    channelId,
+    redirectUri: new URL('/api/social/youtube/callback', parsedBaseUrl.data).toString(),
+    profileUrl: new URL('/perfil', parsedBaseUrl.data),
+  };
+};
+
+const oauthCodeVerifier = () => randomBytes(32).toString('base64url');
+const oauthState = () => randomBytes(24).toString('base64url');
+
+async function redirectSocialResult(
+  res: express.Response,
+  status: 'verified' | 'not_subscribed' | 'error' | 'cancelled',
+) {
+  const config = youtubeOAuthConfig();
+  const destination = config?.profileUrl ?? new URL('/perfil', `http://${res.req.headers.host ?? 'localhost:4173'}`);
+  destination.searchParams.set('social', 'youtube');
+  destination.searchParams.set('socialStatus', status);
+  res.redirect(destination.toString());
+}
 
 async function authenticatedUser(req: Request): Promise<UserRow | null> {
   const token: unknown = req.cookies?.cantinhodevendas_session;
@@ -446,6 +479,190 @@ app.get('/api/auth/me', asyncRoute(async (req, res) => {
   res.json({ user: await authenticatedUser(req) });
 }));
 
+app.get('/api/social/engagement', asyncRoute(async (req, res) => {
+  const storeId = process.env.SOCIAL_STORE_ID ?? '3c4ed741-3b7b-45f9-9846-016d8f3df654';
+  const [user, store] = await Promise.all([
+    authenticatedUser(req),
+    pool.query<{ social_links: string[] }>('SELECT social_links FROM stores WHERE id = $1', [storeId]),
+  ]);
+  if (!store.rowCount) {
+    res.status(503).json({ error: 'Loja das redes sociais não encontrada.' });
+    return;
+  }
+  const verification = user
+    ? await pool.query<{ verified: boolean; last_checked_at: string }>(
+        `SELECT verified, last_checked_at
+         FROM social_follow_verifications
+         WHERE user_id = $1 AND provider = 'youtube'`,
+        [user.id],
+      )
+    : { rows: [] };
+  res.json({
+    links: store.rows[0].social_links,
+    youtube: {
+      verified: verification.rows[0]?.verified ?? false,
+      lastCheckedAt: verification.rows[0]?.last_checked_at ?? null,
+      verificationAvailable: Boolean(youtubeOAuthConfig()),
+    },
+  });
+}));
+
+app.get('/api/social/youtube/start', authLimit, asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    await redirectSocialResult(res, 'error');
+    return;
+  }
+  const config = youtubeOAuthConfig();
+  if (!config) {
+    await redirectSocialResult(res, 'error');
+    return;
+  }
+  const state = oauthState();
+  const verifier = oauthCodeVerifier();
+  const challenge = createHash('sha256').update(verifier).digest('base64url');
+  await pool.query("DELETE FROM oauth_states WHERE expires_at <= NOW()");
+  await pool.query(
+    `INSERT INTO oauth_states (state_hash, user_id, provider, code_verifier, redirect_uri, expires_at)
+     VALUES ($1, $2, 'youtube', $3, $4, NOW() + INTERVAL '10 minutes')`,
+    [hashToken(state), user.id, verifier, config.redirectUri],
+  );
+  const authorizationUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+  authorizationUrl.search = new URLSearchParams({
+    client_id: config.clientId,
+    redirect_uri: config.redirectUri,
+    response_type: 'code',
+    scope: 'openid https://www.googleapis.com/auth/youtube.readonly',
+    state,
+    code_challenge: challenge,
+    code_challenge_method: 'S256',
+    prompt: 'consent select_account',
+    access_type: 'online',
+  }).toString();
+  res.redirect(authorizationUrl.toString());
+}));
+
+app.get('/api/social/youtube/callback', authLimit, asyncRoute(async (req, res) => {
+  const parsed = z.object({
+    state: z.string().min(20).max(200),
+    code: z.string().min(1).max(2048).optional(),
+    error: z.string().max(100).optional(),
+  }).safeParse(req.query);
+  if (!parsed.success) {
+    await redirectSocialResult(res, 'error');
+    return;
+  }
+  const stateResult = await pool.query<{
+    user_id: string;
+    code_verifier: string;
+    redirect_uri: string;
+  }>(
+    `DELETE FROM oauth_states
+     WHERE state_hash = $1 AND provider = 'youtube' AND expires_at > NOW()
+     RETURNING user_id, code_verifier, redirect_uri`,
+    [hashToken(parsed.data.state)],
+  );
+  if (!stateResult.rowCount || parsed.data.error || !parsed.data.code) {
+    await redirectSocialResult(res, parsed.data.error === 'access_denied' ? 'cancelled' : 'error');
+    return;
+  }
+  const config = youtubeOAuthConfig();
+  if (!config || stateResult.rows[0].redirect_uri !== config.redirectUri) {
+    await redirectSocialResult(res, 'error');
+    return;
+  }
+
+  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    signal: AbortSignal.timeout(15_000),
+    body: new URLSearchParams({
+      client_id: config.clientId,
+      client_secret: config.clientSecret,
+      code: parsed.data.code,
+      code_verifier: stateResult.rows[0].code_verifier,
+      grant_type: 'authorization_code',
+      redirect_uri: config.redirectUri,
+    }),
+  });
+  if (!tokenResponse.ok) {
+    await redirectSocialResult(res, 'error');
+    return;
+  }
+  const token = z.object({ access_token: z.string().min(1) }).safeParse(await tokenResponse.json());
+  if (!token.success) {
+    await redirectSocialResult(res, 'error');
+    return;
+  }
+  const subscriptionUrl = new URL('https://www.googleapis.com/youtube/v3/subscriptions');
+  subscriptionUrl.search = new URLSearchParams({
+    part: 'id',
+    mine: 'true',
+    forChannelId: config.channelId,
+    maxResults: '1',
+  }).toString();
+  const subscriptionResponse = await fetch(subscriptionUrl, {
+    headers: { Authorization: `Bearer ${token.data.access_token}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!subscriptionResponse.ok) {
+    await redirectSocialResult(res, 'error');
+    return;
+  }
+  const subscription = z.object({ items: z.array(z.unknown()) }).safeParse(await subscriptionResponse.json());
+  if (!subscription.success) {
+    await redirectSocialResult(res, 'error');
+    return;
+  }
+  const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
+    headers: { Authorization: `Bearer ${token.data.access_token}` },
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!profileResponse.ok) {
+    await redirectSocialResult(res, 'error');
+    return;
+  }
+  const profile = z.object({ sub: z.string().min(1).max(255) }).safeParse(await profileResponse.json());
+  if (!profile.success) {
+    await redirectSocialResult(res, 'error');
+    return;
+  }
+  const verified = subscription.data.items.length > 0;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const linkedAccount = await client.query(
+      `INSERT INTO social_accounts (user_id, provider, provider_user_id)
+       VALUES ($1, 'youtube', $2)
+       ON CONFLICT (user_id, provider) DO UPDATE
+         SET provider_user_id = EXCLUDED.provider_user_id, updated_at = NOW()
+       RETURNING user_id`,
+      [stateResult.rows[0].user_id, profile.data.sub],
+    );
+    if (!linkedAccount.rowCount) throw new Error('Não foi possível vincular a conta do YouTube.');
+    await client.query(
+      `INSERT INTO social_follow_verifications (user_id, provider, verified, verified_at, last_checked_at)
+       VALUES ($1, 'youtube', $2, CASE WHEN $2 THEN NOW() ELSE NULL END, NOW())
+       ON CONFLICT (user_id, provider) DO UPDATE
+         SET verified = EXCLUDED.verified,
+             verified_at = CASE WHEN EXCLUDED.verified THEN NOW() ELSE NULL END,
+             last_checked_at = NOW()`,
+      [stateResult.rows[0].user_id, verified],
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
+      await redirectSocialResult(res, 'error');
+      return;
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+  await redirectSocialResult(res, verified ? 'verified' : 'not_subscribed');
+}));
+
 app.post('/api/auth/register', authLimit, asyncRoute(async (req, res) => {
   const parsed = registrationSchema.safeParse(req.body);
   if (!parsed.success) {
@@ -457,7 +674,7 @@ app.post('/api/auth/register', authLimit, asyncRoute(async (req, res) => {
   const client = await pool.connect();
   const token = randomBytes(32).toString('hex');
   let userId: string;
-  const referralCode = req.body.referralCode ? req.body.referralCode.toUpperCase() : undefined;
+  const referralCode = data.referralCode;
   
   try {
     await client.query('BEGIN');
@@ -476,21 +693,40 @@ app.post('/api/auth/register', authLimit, asyncRoute(async (req, res) => {
       );
     }
     
-    // Handle referral if provided
     if (referralCode) {
-      const referral = await client.query<{ id: string }>(
-        `UPDATE referrals SET referred_user_id = $1, status = $2, registered_at = NOW()
-         WHERE referral_code = $3 AND status = $4
-         RETURNING id`,
-        [userId, 'registered', referralCode, 'pending'],
+      const link = await client.query<{ referrer_id: string }>(
+        'SELECT referrer_id FROM referral_links WHERE referral_code = $1',
+        [referralCode],
       );
-      
-      if (referral.rowCount) {
-        // Create referral reward for the referrer
+
+      if (link.rowCount) {
+        const existingReferral = await client.query<{ id: string }>(
+          `UPDATE referrals
+           SET registered_user_id = $1, referred_name = $2, status = 'registered',
+               registered_at = NOW(), updated_at = NOW()
+           WHERE referrer_id = $3
+             AND referral_code = $4
+             AND lower(referred_email) = lower($5)
+             AND status = 'pending'
+           RETURNING id`,
+          [userId, data.name, link.rows[0].referrer_id, referralCode, data.email],
+        );
+        const referral = existingReferral.rowCount
+          ? existingReferral
+          : await client.query<{ id: string }>(
+              `INSERT INTO referrals
+                 (referrer_id, referred_name, referred_email, status, referral_code,
+                  registered_user_id, registered_at)
+               VALUES ($1, $2, $3, 'registered', $4, $5, NOW())
+               RETURNING id`,
+              [link.rows[0].referrer_id, data.name, data.email, referralCode, userId],
+            );
+
         await client.query(
-          `INSERT INTO referral_rewards (referral_id, reward_amount, created_at)
-           VALUES ($1, $2, NOW())`,
-          [referral.rows[0].id, 50], // 50 points as default reward
+          `INSERT INTO referral_rewards
+             (referrer_id, referral_id, reward_type, reward_value, reward_description)
+           VALUES ($1, $2, 'bonus_points', 50, 'Cadastro concluído por indicação')`,
+          [link.rows[0].referrer_id, referral.rows[0].id],
         );
       }
     }
@@ -994,7 +1230,7 @@ app.delete('/api/products/:id', asyncRoute(async (req, res) => {
 
 // Referral System Endpoints
 
-// POST /api/referrals - Create a referral link for the current user
+// POST /api/referrals - Create or retrieve the user's reusable referral link
 app.post('/api/referrals', asyncRoute(async (req, res) => {
   const user = await authenticatedUser(req);
   if (!user) {
@@ -1002,15 +1238,13 @@ app.post('/api/referrals', asyncRoute(async (req, res) => {
     return;
   }
 
-  // Generate a unique referral code
-  const referralCode = `REF${randomUUID().slice(0, 8).toUpperCase()}`;
-
-  // Insert referral record
   const result = await pool.query<{ id: string; referral_code: string }>(
-    `INSERT INTO referrals (referrer_user_id, referral_code, status, created_at)
-     VALUES ($1, $2, $3, NOW())
+    `INSERT INTO referral_links (referrer_id, referral_code)
+     VALUES ($1, $2)
+     ON CONFLICT (referrer_id) DO UPDATE
+       SET referral_code = referral_links.referral_code, updated_at = NOW()
      RETURNING id, referral_code`,
-    [user.id, referralCode, 'pending'],
+    [user.id, `REF${randomUUID().slice(0, 8).toUpperCase()}`],
   );
 
   if (!result.rowCount) {
@@ -1021,7 +1255,7 @@ app.post('/api/referrals', asyncRoute(async (req, res) => {
   res.status(201).json({
     id: result.rows[0].id,
     referralCode: result.rows[0].referral_code,
-    referralUrl: `${req.protocol}://${req.get('host')}/register?ref=${result.rows[0].referral_code}`,
+    referralUrl: `${req.protocol}://${req.get('host')}/cadastro/usuario?ref=${result.rows[0].referral_code}`,
   });
 }));
 
@@ -1037,18 +1271,20 @@ app.get('/api/referrals', asyncRoute(async (req, res) => {
     id: string;
     referral_code: string;
     status: string;
-    referred_user_id: string | null;
+    referred_name: string;
+    referred_email: string;
+    registered_user_id: string | null;
     referred_user_name: string | null;
     referred_user_email: string | null;
     created_at: string;
     registered_at: string | null;
   }>(
-    `SELECT r.id, r.referral_code, r.status, r.referred_user_id,
-            u.name as referred_user_name, u.email as referred_user_email,
+    `SELECT r.id, r.referral_code, r.status, r.referred_name, r.referred_email,
+            r.registered_user_id, u.name as referred_user_name, u.email as referred_user_email,
             r.created_at, r.registered_at
      FROM referrals r
-     LEFT JOIN users u ON r.referred_user_id = u.id
-     WHERE r.referrer_user_id = $1
+     LEFT JOIN users u ON r.registered_user_id = u.id
+     WHERE r.referrer_id = $1
      ORDER BY r.created_at DESC`,
     [user.id],
   );
@@ -1057,11 +1293,11 @@ app.get('/api/referrals', asyncRoute(async (req, res) => {
     id: row.id,
     referralCode: row.referral_code,
     status: row.status,
-    referredUser: row.referred_user_id ? {
-      id: row.referred_user_id,
-      name: row.referred_user_name,
-      email: row.referred_user_email,
-    } : null,
+    referredUser: {
+      id: row.registered_user_id,
+      name: row.referred_user_name ?? row.referred_name,
+      email: row.referred_user_email ?? row.referred_email,
+    },
     createdAt: row.created_at,
     registeredAt: row.registered_at,
   })));
@@ -1085,12 +1321,12 @@ app.get('/api/referrals/stats', asyncRoute(async (req, res) => {
     `SELECT
       COUNT(r.id)::text as total_referrals,
       COUNT(CASE WHEN r.status = 'pending' THEN 1 END)::text as pending_referrals,
-      COUNT(CASE WHEN r.status = 'completed' THEN 1 END)::text as completed_referrals,
-      COALESCE(SUM(CASE WHEN rr.claimed_at IS NOT NULL THEN rr.reward_amount ELSE 0 END), 0)::text as total_rewards_earned,
-      COUNT(CASE WHEN rr.id IS NOT NULL AND rr.claimed_at IS NULL THEN 1 END)::text as pending_rewards
+      COUNT(CASE WHEN r.status IN ('registered', 'completed') THEN 1 END)::text as completed_referrals,
+      COALESCE(SUM(CASE WHEN rr.claimed THEN rr.reward_value ELSE 0 END), 0)::text as total_rewards_earned,
+      COUNT(CASE WHEN rr.id IS NOT NULL AND NOT rr.claimed THEN 1 END)::text as pending_rewards
      FROM referrals r
      LEFT JOIN referral_rewards rr ON r.id = rr.referral_id
-     WHERE r.referrer_user_id = $1`,
+     WHERE r.referrer_id = $1`,
     [user.id],
   );
 
@@ -1134,11 +1370,11 @@ app.post('/api/referrals/claim', asyncRoute(async (req, res) => {
   }
 
   // Get the referral reward
-  const reward = await pool.query<{ referral_id: string; reward_amount: number }>(
-    `SELECT rr.referral_id, rr.reward_amount
+  const reward = await pool.query<{ referral_id: string; reward_value: number }>(
+    `SELECT rr.referral_id, rr.reward_value
      FROM referral_rewards rr
      JOIN referrals r ON rr.referral_id = r.id
-     WHERE rr.id = $1 AND r.referrer_user_id = $2 AND rr.claimed_at IS NULL`,
+     WHERE rr.id = $1 AND r.referrer_id = $2 AND NOT rr.claimed`,
     [parsed.data.referralId, user.id],
   );
 
@@ -1149,7 +1385,7 @@ app.post('/api/referrals/claim', asyncRoute(async (req, res) => {
 
   // Claim the reward
   const claimed = await pool.query<{ id: string }>(
-    `UPDATE referral_rewards SET claimed_at = NOW() WHERE id = $1 RETURNING id`,
+    `UPDATE referral_rewards SET claimed = true, claimed_at = NOW() WHERE id = $1 AND NOT claimed RETURNING id`,
     [parsed.data.referralId],
   );
 
@@ -1160,7 +1396,7 @@ app.post('/api/referrals/claim', asyncRoute(async (req, res) => {
 
   res.json({
     message: 'Recompensa reivindicada com sucesso!',
-    rewardAmount: reward.rows[0].reward_amount,
+    rewardAmount: reward.rows[0].reward_value,
   });
 }));
 
@@ -1168,11 +1404,13 @@ app.post('/api/referrals/claim', asyncRoute(async (req, res) => {
 app.get('/api/referrals/:referralCode/status', asyncRoute(async (req, res) => {
   const { referralCode } = req.params;
 
-  const result = await pool.query<{
-    status: string;
-    referred_user_id: string | null;
-  }>(
-    `SELECT status, referred_user_id FROM referrals WHERE referral_code = $1`,
+  const result = await pool.query<{ has_registrations: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM referrals
+       WHERE referral_code = $1 AND registered_user_id IS NOT NULL
+     ) AS has_registrations
+     FROM referral_links
+     WHERE referral_code = $1`,
     [referralCode.toUpperCase()],
   );
 
@@ -1182,8 +1420,8 @@ app.get('/api/referrals/:referralCode/status', asyncRoute(async (req, res) => {
   }
 
   res.json({
-    status: result.rows[0].status,
-    isRegistered: result.rows[0].referred_user_id !== null,
+    status: 'active',
+    isRegistered: result.rows[0].has_registrations,
   });
 }));
 

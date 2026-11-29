@@ -9,7 +9,7 @@ O sistema de referência permite que usuários (clientes e lojistas) convidem ou
 ### 1. Backend - Endpoints API
 
 #### POST `/api/referrals`
-Cria um novo link de referência para o usuário autenticado.
+Cria ou recupera o único link permanente do usuário autenticado.
 
 **Autenticação:** Requerida  
 **Body:** Vazio  
@@ -18,7 +18,7 @@ Cria um novo link de referência para o usuário autenticado.
 {
   "id": "referral-uuid",
   "referralCode": "REF12AB34CD",
-  "referralUrl": "http://localhost:5000/register?ref=REF12AB34CD"
+  "referralUrl": "http://localhost:5000/cadastro/usuario?ref=REF12AB34CD"
 }
 ```
 
@@ -84,16 +84,16 @@ Verifica o status de um código de referência (sem autenticação).
 **Response:**
 ```json
 {
-  "status": "pending|registered|completed|declined",
+  "status": "active",
   "isRegistered": false
 }
 ```
 
 ### 2. Integração com Registro
 
-Quando um novo usuário se cadastra com um `referralCode` válido:
-1. A referência é marcada como "registered"
-2. O `referred_user_id` é preenchido
+Quando um novo usuário se cadastra com um `referralCode` válido, independente do e-mail:
+1. Uma nova indicação é criada para o usuário cadastrado
+2. A indicação fica vinculada ao dono permanente do código
 3. Automaticamente uma recompensa é criada (padrão: 50 pontos)
 
 **Exemplo de Registro com Referência:**
@@ -112,14 +112,23 @@ POST /api/auth/register
 
 ### 3. Banco de Dados
 
-#### Tabelas Criadas (Migração 011)
+#### Tabelas Criadas (Migrações 011 e 012)
+
+**referral_links**
+```sql
+- id: UUID (PK)
+- referrer_id: UUID (FK → users.id, UNIQUE)
+- referral_code: TEXT (UNIQUE)
+```
 
 **referrals**
 ```sql
 - id: UUID (PK)
-- referrer_user_id: UUID (FK → users.id)
-- referred_user_id: UUID (FK → users.id, nullable)
-- referral_code: VARCHAR(20, UNIQUE)
+- referrer_id: UUID (FK → users.id)
+- registered_user_id: UUID (FK → users.id, nullable)
+- referred_name: TEXT
+- referred_email: TEXT
+- referral_code: TEXT
 - status: VARCHAR (pending|registered|completed|declined)
 - created_at: TIMESTAMP
 - registered_at: TIMESTAMP (nullable)
@@ -146,13 +155,13 @@ POST /api/auth/register
 ### 4. Componentes React
 
 #### ReferralForm.tsx
-Componente para gerar novos links de referência.
+Componente que carrega ou cria o link permanente de referência.
 
 **Props:**
 - `onReferralCreated?()` - Callback quando link é criado
 
 **Features:**
-- Gerar link de referência
+- Exibir o único link permanente do usuário
 - Copiar link para clipboard
 - Compartilhar via Web Share API
 - Display do URL gerado
@@ -187,8 +196,8 @@ Tabela com histórico de todas as referências.
 ### Para o Referente (pessoa que convida)
 
 1. Acessa `/perfil`
-2. Na seção "Programa de Referência", clica em "Gerar Link de Referência"
-3. Um código único é gerado (ex: `REF12AB34CD`)
+2. Na seção "Programa de Referência", o sistema exibe seu link permanente
+3. O código pertence ao usuário, não a um e-mail específico (ex: `REF12AB34CD`)
 4. Pode copiar o link ou compartilhar via Web Share API
 5. Envia o link para conhecidos/clientes
 6. Visualiza no "Histórico de Referências" quem se cadastrou
@@ -197,11 +206,11 @@ Tabela com histórico de todas as referências.
 
 ### Para o Referenciado (pessoa que é convidada)
 
-1. Recebe um link: `http://localhost:5000/register?ref=REF12AB34CD`
+1. Recebe um link: `http://localhost:5000/cadastro/usuario?ref=REF12AB34CD`
 2. Clica no link (a referência é capturada na URL)
 3. Preenche o formulário de registro normalmente
 4. Submete e é registrado
-5. A referência é atualizada automaticamente
+5. Uma referência é criada e vinculada automaticamente ao dono do link
 6. Recompensa é criada para o referente
 
 ## Fluxo de Status da Referência

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { CheckCircle, Clock, XCircle } from 'lucide-react';
 
 interface ReferredUser {
-  id: string;
+  id: string | null;
   name: string | null;
   email: string | null;
 }

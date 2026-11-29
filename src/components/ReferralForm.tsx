@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Copy, Share2 } from 'lucide-react';
 
 interface ReferralFormProps {
@@ -40,6 +40,12 @@ export function ReferralForm({ onReferralCreated }: ReferralFormProps) {
     }
   };
 
+  useEffect(() => {
+    void createReferral();
+    // The server keeps one permanent code per authenticated user.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const copyToClipboard = async () => {
     if (referral) {
       await navigator.clipboard.writeText(referral.referralUrl);
@@ -71,13 +77,15 @@ export function ReferralForm({ onReferralCreated }: ReferralFormProps) {
         </div>
       )}
 
-      {!referral ? (
+      {loading && !referral ? (
+        <p className="text-gray-500">Carregando seu link...</p>
+      ) : !referral ? (
         <button
-          onClick={createReferral}
-          disabled={loading}
-          className="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 disabled:bg-gray-400 transition"
+          type="button"
+          onClick={() => void createReferral()}
+          className="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 transition"
         >
-          {loading ? 'Criando...' : 'Gerar Link de Referência'}
+          Gerar meu link
         </button>
       ) : (
         <div className="space-y-4">
@@ -106,12 +114,9 @@ export function ReferralForm({ onReferralCreated }: ReferralFormProps) {
             )}
           </div>
 
-          <button
-            onClick={() => setReferral(null)}
-            className="text-blue-600 hover:text-blue-700 text-sm"
-          >
-            Gerar novo link
-          </button>
+          <p className="text-xs text-gray-500">
+            Este é seu link permanente. Cada cadastro feito por ele será vinculado à sua conta.
+          </p>
         </div>
       )}
     </div>

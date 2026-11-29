@@ -10,7 +10,6 @@ export function Footer() {
            <span className="brand-image-frame" aria-hidden="true">
              <img src={brandImage} alt="" />
            </span>
-           <span className="brand-name">Cantinho<br />de Vendas</span>
          </div>
          <p>
            Descubra peças, acessórios e novidades pensadas para o seu estilo e para a sua rotina.

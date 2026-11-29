@@ -74,7 +74,6 @@ export function NavBar({ darkMode, onToggleTheme }: NavBarProps) {
          <span className="brand-image-frame" aria-hidden="true">
            <img src={brandImage} alt="" />
          </span>
-         <span className="brand-name">Cantinho<br />de Vendas</span>
        </NavLink>
 
        <nav className="nav-links" aria-label="Menu principal">
@@ -127,23 +126,23 @@ export function NavBar({ darkMode, onToggleTheme }: NavBarProps) {
              {itemCount > 0 ? <span>{itemCount}</span> : null}
            </NavLink>
 
-           {user ? (
-             <>
-               <NavLink to="/pedidos" className="icon-button" aria-label="Pedidos">
-                 🧾
-               </NavLink>
-               <NavLink to={accountPath} className="icon-button" aria-label="Minha conta">
-                 👤
-               </NavLink>
-               <button type="button" className="icon-button" aria-label="Sair" onClick={logout}>
-                 ↩
-               </button>
-             </>
-           ) : (
-             <NavLink to="/login" className="icon-button" aria-label="Perfil">
-               👤
-             </NavLink>
-           )}
+       {user ? (
+         <>
+           <NavLink to="/pedidos" className="icon-button" aria-label="Pedidos">
+             🧾
+           </NavLink>
+           <NavLink to="/perfil" className="icon-button" aria-label="Perfil">
+             👤
+           </NavLink>
+           <button type="button" className="icon-button" aria-label="Sair" onClick={logout}>
+             ↩
+           </button>
+         </>
+       ) : (
+         <NavLink to="/login" className="icon-button" aria-label="Perfil">
+           👤
+         </NavLink>
+       )}
          </div>
        </div>
      </div>
@@ -158,9 +157,17 @@ export function NavBar({ darkMode, onToggleTheme }: NavBarProps) {
          Favoritos
        </NavLink>
        {user ? (
-         <NavLink to={accountPath} onClick={() => setIsOpen(false)}>
-           Minha conta
-         </NavLink>
+         <>
+           <NavLink to="/favoritos" onClick={() => setIsOpen(false)}>
+             Favoritos
+           </NavLink>
+           <NavLink to="/perfil" onClick={() => setIsOpen(false)}>
+             Perfil
+           </NavLink>
+           <NavLink to={accountPath} onClick={() => setIsOpen(false)}>
+             Minha conta
+           </NavLink>
+         </>
        ) : null}
        {user?.isAdmin ? (
          <NavLink to="/admin" onClick={() => setIsOpen(false)}>

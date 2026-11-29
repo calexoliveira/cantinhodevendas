@@ -1,30 +1,6 @@
-type SocialLink = {
-  label: string;
-  icon: 'website' | 'facebook' | 'instagram' | 'linkedin' | 'whatsapp' | 'youtube' | 'x' | 'tiktok' | 'pinterest' | 'telegram' | 'link';
-  url: string;
-};
+import { getSocialLink, type SocialLink } from '../utils/socialLink';
 
-function getSocialLink(url: string): Omit<SocialLink, 'url'> {
-  const hostname = new URL(url).hostname.toLowerCase().replace(/^www\./, '');
-  const matches = [
-    [['facebook.com', 'fb.com'], 'facebook', 'Facebook'],
-    [['instagram.com'], 'instagram', 'Instagram'],
-    [['linkedin.com'], 'linkedin', 'LinkedIn'],
-    [['whatsapp.com', 'wa.me'], 'whatsapp', 'WhatsApp'],
-    [['youtube.com', 'youtu.be'], 'youtube', 'YouTube'],
-    [['twitter.com', 'x.com'], 'x', 'X / Twitter'],
-    [['tiktok.com'], 'tiktok', 'TikTok'],
-    [['pinterest.com', 'pin.it'], 'pinterest', 'Pinterest'],
-    [['telegram.me', 'telegram.org', 't.me'], 'telegram', 'Telegram'],
-  ] as const;
-
-  for (const [domains, icon, label] of matches) {
-    if (domains.some((domain) => hostname === domain || hostname.endsWith(`.${domain}`))) return { icon, label };
-  }
-  return { icon: 'link', label: 'Rede social' };
-}
-
-function StoreLinkIcon({ icon }: { icon: SocialLink['icon'] }) {
+export function StoreLinkIcon({ icon }: { icon: SocialLink['icon'] }) {
   if (icon === 'website') {
     return <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18" /></svg>;
   }

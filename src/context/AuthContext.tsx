@@ -31,6 +31,8 @@ export type MerchantStore = {
   logo: string | null;
   website: string | null;
   socialLinks: string[];
+  isApproved?: boolean;
+  createdAt?: string;
 };
 
 export type StoreProfile = {
@@ -43,11 +45,20 @@ export type RegistrationData = {
   name: string;
   email: string;
   password: string;
+  referralCode?: string;
   accountType: AccountType;
   documentNumber: string;
   phone: string;
   storeName?: string;
   businessAddress?: string;
+  storeLogo?: string | null;
+  storeWebsite?: string | null;
+  storeSocialLinks?: string[];
+};
+
+export type ConvertToMerchantData = {
+  storeName: string;
+  businessAddress: string;
   storeLogo?: string | null;
   storeWebsite?: string | null;
   storeSocialLinks?: string[];
@@ -60,6 +71,10 @@ export type AuthContextValue = {
   register: (registration: RegistrationData) => Promise<void>;
   updateAddress: (address: string) => Promise<void>;
   updateStoreProfile: (profile: StoreProfile) => Promise<void>;
+  convertToMerchant: (data: ConvertToMerchantData) => Promise<void>;
+  createStore: (store: { name: string; address: string; logo: string | null; website: string | null; socialLinks: string[] }) => Promise<MerchantStore>;
+  updateStore: (storeId: string, store: { name?: string; address?: string; logo?: string | null; website?: string | null; socialLinks?: string[] }) => Promise<MerchantStore>;
+  fetchMerchantStores: () => Promise<void>;
   logout: () => Promise<void>;
 };
 
@@ -112,6 +127,50 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const convertToMerchant = useCallback(async (data: ConvertToMerchantData) => {
+    const result = await apiRequest<{ user: AuthUser }>('/auth/convert-to-merchant', {
+      method: 'POST',
+      body: JSON.stringify(data),
+    });
+    setUser(result.user);
+    setAttempt((prev) => prev + 1);
+  }, []);
+
+  const createStore = useCallback(async (store: { name: string; address: string; logo: string | null; website: string | null; socialLinks: string[] }) => {
+    const result = await apiRequest<MerchantStore>('/stores', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: store.name,
+        address: store.address,
+        logo: store.logo,
+        website: store.website,
+        socialLinks: store.socialLinks,
+      }),
+    });
+    setMerchants((current) => [...current, result]);
+    return result;
+  }, []);
+
+  const updateStore = useCallback(async (storeId: string, store: { name?: string; address?: string; logo?: string | null; website?: string | null; socialLinks?: string[] }) => {
+    const result = await apiRequest<MerchantStore>(`/stores/${storeId}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        name: store.name,
+        address: store.address,
+        logo: store.logo,
+        website: store.website,
+        socialLinks: store.socialLinks,
+      }),
+    });
+    setMerchants((current) => current.map((s) => s.id === storeId ? result : s));
+    return result;
+  }, []);
+
+  const fetchMerchantStores = useCallback(async () => {
+    const result = await apiRequest<MerchantStore[]>('/merchant/stores');
+    setMerchants(result);
+  }, []);
+
   const updateStoreProfile = useCallback(async (profile: StoreProfile) => {
     const result = await apiRequest<{ user: AuthUser }>('/stores/profile', {
       method: 'PATCH',
@@ -144,8 +203,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ user, merchants, login, register, updateAddress, updateStoreProfile, logout }),
-    [user, merchants, login, register, updateAddress, updateStoreProfile, logout],
+    () => ({
+      user, merchants, login, register, updateAddress, updateStoreProfile, logout,
+      convertToMerchant, createStore, updateStore, fetchMerchantStores,
+    }),
+    [user, merchants, login, register, updateAddress, updateStoreProfile, logout,
+      convertToMerchant, createStore, updateStore, fetchMerchantStores],
   );
 
   if (error) {
