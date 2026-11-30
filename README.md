@@ -14,7 +14,7 @@ A proposta do projeto é demonstrar uma experiência de compra realista para um 
 
 ## Funcionalidades principais
 
-- Landing page premium com hero, destaques, seções de categoria e depoimentos
+- Landing page premium com hero, destaques, seções de categoria e depoimentos publicados e salvos no PostgreSQL, separados por loja, produto e serviço
 - Catálogo completo com seletor de categorias e ordenação por relevância/preço
 - Busca funcional por produtos
 - Página de detalhes do produto

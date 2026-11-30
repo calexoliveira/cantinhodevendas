@@ -1,11 +1,23 @@
-import { type FormEvent, useState } from 'react';
+import { type FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ProductCard } from '../../components/ProductCard';
 import { categoryImages, collectionImages, heroVisual } from '../../data/products';
 import { useCatalog } from '../../context/useCatalog';
+import { apiRequest, errorMessage } from '../../api';
+import {
+  type Testimonial,
+  type TestimonialSubjectType,
+  testimonialSubjectTypes,
+} from '../../../shared/testimonials';
 import './services-hero.css';
 
 const homeFeatureSlides = ['Novidades', 'Serviços', 'Ofertas'];
+
+const testimonialSections: { subjectType: TestimonialSubjectType; title: string; subjectLabel: string }[] = [
+  { subjectType: 'store', title: 'Sobre lojas', subjectLabel: 'Nome da loja' },
+  { subjectType: 'product', title: 'Sobre produtos', subjectLabel: 'Nome do produto' },
+  { subjectType: 'service', title: 'Sobre serviços', subjectLabel: 'Nome do serviço' },
+];
 
 const curatedCollections = [
   {
@@ -32,9 +44,37 @@ export function Home() {
   const spotlightOffer = products.find((product) => product.originalPrice && !product.featured) ?? products[0];
   const [email, setEmail] = useState('');
   const [newsletterMessage, setNewsletterMessage] = useState('');
+  const [testimonials, setTestimonials] = useState<Testimonial[]>([]);
+  const [testimonialsLoading, setTestimonialsLoading] = useState(true);
+  const [testimonialsError, setTestimonialsError] = useState('');
+  const [testimonialMessage, setTestimonialMessage] = useState('');
+  const [testimonialMessageIsError, setTestimonialMessageIsError] = useState(false);
+  const [testimonialSubmitting, setTestimonialSubmitting] = useState(false);
+  const [testimonialName, setTestimonialName] = useState('');
+  const [testimonialSubjectType, setTestimonialSubjectType] = useState<TestimonialSubjectType>('store');
+  const [testimonialSubjectName, setTestimonialSubjectName] = useState('');
+  const [testimonialRating, setTestimonialRating] = useState(5);
+  const [testimonialQuote, setTestimonialQuote] = useState('');
   const [activeFeatureSlide, setActiveFeatureSlide] = useState(
     () => Math.floor(Math.random() * homeFeatureSlides.length),
   );
+
+  useEffect(() => {
+    let active = true;
+    apiRequest<Testimonial[]>('/testimonials')
+      .then((result) => {
+        if (active) setTestimonials(result);
+      })
+      .catch((error: unknown) => {
+        if (active) setTestimonialsError(errorMessage(error));
+      })
+      .finally(() => {
+        if (active) setTestimonialsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const moveFeatureSlide = (direction: number) => {
     setActiveFeatureSlide((current) =>
@@ -52,6 +92,37 @@ export function Home() {
 
     setNewsletterMessage('E-mail cadastrado com sucesso! Você receberá ofertas exclusivas em breve.');
     setEmail('');
+  };
+
+  const handleTestimonialSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setTestimonialMessage('');
+    setTestimonialMessageIsError(false);
+    setTestimonialSubmitting(true);
+    try {
+      const created = await apiRequest<Testimonial>('/testimonials', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: testimonialName,
+          subjectType: testimonialSubjectType,
+          subjectName: testimonialSubjectName,
+          rating: testimonialRating,
+          quote: testimonialQuote,
+        }),
+      });
+      setTestimonials((current) => [created, ...current].slice(0, 100));
+      setTestimonialName('');
+      setTestimonialSubjectType('store');
+      setTestimonialSubjectName('');
+      setTestimonialRating(5);
+      setTestimonialQuote('');
+      setTestimonialMessage('Depoimento publicado com sucesso!');
+    } catch (error) {
+      setTestimonialMessage(errorMessage(error));
+      setTestimonialMessageIsError(true);
+    } finally {
+      setTestimonialSubmitting(false);
+    }
   };
 
   return (
@@ -314,33 +385,108 @@ export function Home() {
         </div>
       </section>
 
-      <section className="section">
+      <section className="section testimonials-section">
         <div className="section-header">
-         <h2>Depoimentos</h2>
+         <div>
+           <h2>Depoimentos</h2>
+           <p>Conte como foi sua experiência com uma loja, produto ou serviço.</p>
+         </div>
         </div>
 
-        <div className="testimonial-grid">
-         {[
-           {
-             name: 'Sarah M.',
-             quote: 'A qualidade dos produtos supera muito o que eu esperava. O atendimento foi excelente.',
-           },
-           {
-             name: 'Alex K.',
-             quote: 'Encontrei peças que combinam conforto e estilo para o meu dia a dia com facilidade.',
-           },
-           {
-             name: 'Julia P.',
-             quote: 'A compra foi prática, o frete rápido e o produto chegou em perfeito estado.',
-           },
-         ].map((review) => (
-           <article key={review.name} className="testimonial-card">
-             <div className="stars">★★★★★</div>
-             <h4>{review.name}</h4>
-             <p>“{review.quote}”</p>
-           </article>
-         ))}
-        </div>
+        <form className="testimonial-form" onSubmit={handleTestimonialSubmit}>
+          <div className="testimonial-form-fields">
+            <label>
+              Seu nome
+              <input
+                value={testimonialName}
+                onChange={(event) => setTestimonialName(event.target.value)}
+                maxLength={120}
+                required
+              />
+            </label>
+            <label>
+              Tipo de depoimento
+              <select
+                value={testimonialSubjectType}
+                onChange={(event) => {
+                  const selected = testimonialSubjectTypes.find((type) => type === event.target.value);
+                  if (selected) setTestimonialSubjectType(selected);
+                }}
+              >
+                {testimonialSubjectTypes.map((subjectType) => (
+                  <option key={subjectType} value={subjectType}>
+                    {testimonialSections.find((section) => section.subjectType === subjectType)?.title.replace('Sobre ', '')}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              {testimonialSections.find((section) => section.subjectType === testimonialSubjectType)?.subjectLabel}
+              <input
+                value={testimonialSubjectName}
+                onChange={(event) => setTestimonialSubjectName(event.target.value)}
+                maxLength={160}
+                required
+              />
+            </label>
+            <label>
+              Nota
+              <select
+                value={testimonialRating}
+                onChange={(event) => setTestimonialRating(Number(event.target.value))}
+              >
+                {[5, 4, 3, 2, 1].map((rating) => (
+                  <option key={rating} value={rating}>{rating} {rating === 1 ? 'estrela' : 'estrelas'}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <label>
+            Seu depoimento
+            <textarea
+              value={testimonialQuote}
+              onChange={(event) => setTestimonialQuote(event.target.value)}
+              maxLength={1000}
+              rows={4}
+              required
+            />
+          </label>
+          <button type="submit" className="primary-btn" disabled={testimonialSubmitting}>
+            {testimonialSubmitting ? 'Publicando...' : 'Publicar depoimento'}
+          </button>
+          {testimonialMessage ? (
+            <p className={`testimonial-message${testimonialMessageIsError ? ' is-error' : ''}`} role="status">
+              {testimonialMessage}
+            </p>
+          ) : null}
+        </form>
+
+        {testimonialsError ? <p className="testimonial-message is-error" role="alert">{testimonialsError}</p> : null}
+        {testimonialsLoading ? <p>Carregando depoimentos...</p> : null}
+        {testimonialSections.map((section) => {
+          const sectionTestimonials = testimonials.filter((item) => item.subjectType === section.subjectType);
+          return (
+            <section key={section.subjectType} className="testimonial-category">
+              <h3>{section.title}</h3>
+              {sectionTestimonials.length ? (
+                <div className="testimonial-grid">
+                  {sectionTestimonials.map((review) => (
+                    <article key={review.id} className="testimonial-card">
+                      <div className="stars" aria-label={`${review.rating} de 5 estrelas`}>
+                        {'★'.repeat(review.rating)}{'☆'.repeat(5 - review.rating)}
+                      </div>
+                      <h4>{review.name}</h4>
+                      <p className="testimonial-subject">{review.subjectName}</p>
+                      <p>“{review.quote}”</p>
+                    </article>
+                  ))}
+                </div>
+              ) : !testimonialsLoading && !testimonialsError ? (
+                <p>Ainda não há depoimentos nesta categoria.</p>
+              ) : null}
+            </section>
+          );
+        })}
       </section>
 
       <section id="newsletter" className="section newsletter-section">

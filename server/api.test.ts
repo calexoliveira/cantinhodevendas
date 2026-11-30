@@ -48,6 +48,7 @@ test('accounts and products enforce store ownership', async () => {
     await control.query(await readFile(new URL('./migrations/006_service_social_links.sql', import.meta.url), 'utf8'));
     await control.query(await readFile(new URL('./migrations/007_authorization_and_documents.sql', import.meta.url), 'utf8'));
     await control.query(await readFile(new URL('./migrations/008_service_approval.sql', import.meta.url), 'utf8'));
+    await control.query(await readFile(new URL('./migrations/015_testimonials.sql', import.meta.url), 'utf8'));
     const { app } = await import('./app');
     testPool = (await import('./db')).pool;
     server = app.listen(0, '127.0.0.1');
@@ -66,6 +67,31 @@ test('accounts and products enforce store ownership', async () => {
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
     };
+
+    const testimonialInput = {
+      name: 'Cliente de teste',
+      subjectName: 'Item de teste',
+      rating: 5,
+      quote: 'Ótima experiência de compra.',
+    };
+    assert.equal((await request('/api/testimonials', 'POST', { ...testimonialInput, subjectType: 'invalid' })).status, 400);
+    assert.equal((await request('/api/testimonials', 'POST', { ...testimonialInput, rating: 0, subjectType: 'store' })).status, 400);
+    const createdTestimonials = [];
+    for (const subjectType of ['store', 'product', 'service']) {
+      const response = await request('/api/testimonials', 'POST', { ...testimonialInput, subjectType });
+      assert.equal(response.status, 201);
+      createdTestimonials.push(z.object({
+        id: z.string(), name: z.string(), subjectType: z.enum(['store', 'product', 'service']),
+        subjectName: z.string(), rating: z.number(), quote: z.string(), createdAt: z.string(),
+      }).parse(await response.json()));
+    }
+    assert.deepEqual(createdTestimonials.map((item) => item.subjectType), ['store', 'product', 'service']);
+    const listedTestimonials = z.array(z.object({
+      id: z.string(), subjectType: z.enum(['store', 'product', 'service']),
+    })).parse(await (await request('/api/testimonials')).json());
+    assert.equal(listedTestimonials.length, 3);
+    const persistedTestimonials = await control.query('SELECT COUNT(*)::int AS count FROM testimonials');
+    assert.equal(persistedTestimonials.rows[0].count, 3);
 
     const serviceUser = {
       name: 'Cliente de serviços', email: 'service-owner@example.invalid', password: 'test-password',

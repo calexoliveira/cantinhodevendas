@@ -13,6 +13,10 @@ import {
   type ServiceListing,
   type ServiceRegistration,
 } from '../shared/services';
+import {
+  testimonialSubmissionSchema,
+  type Testimonial,
+} from '../shared/testimonials';
 import { socialLinksSchema, webLink } from '../shared/socialLinks';
 import { getDocumentDigits, identifyBrazilianDocument, isValidBrazilianDocument } from '../src/utils/brazilianDocument';
 import { pool } from './db';
@@ -234,6 +238,46 @@ const serviceLimit = rateLimit({
   legacyHeaders: false,
   message: { error: 'Muitas tentativas. Tente novamente mais tarde.' },
 });
+
+const testimonialLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Muitos depoimentos enviados. Tente novamente mais tarde.' },
+});
+
+type TestimonialRow = Omit<Testimonial, 'createdAt'> & { createdAt: Date };
+const testimonialQuery = `SELECT id, name, subject_type AS "subjectType", subject_name AS "subjectName",
+  rating, quote, created_at AS "createdAt" FROM testimonials`;
+
+function publicTestimonial(row: TestimonialRow): Testimonial {
+  return { ...row, createdAt: row.createdAt.toISOString() };
+}
+
+app.get('/api/testimonials', asyncRoute(async (_req, res) => {
+  const result = await pool.query<TestimonialRow>(
+    `${testimonialQuery} ORDER BY created_at DESC, id DESC LIMIT 100`,
+  );
+  res.json(result.rows.map(publicTestimonial));
+}));
+
+app.post('/api/testimonials', testimonialLimit, asyncRoute(async (req, res) => {
+  const parsed = testimonialSubmissionSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Dados do depoimento inválidos. Confira os campos e a nota.' });
+    return;
+  }
+  const { name, subjectType, subjectName, rating, quote } = parsed.data;
+  const result = await pool.query<TestimonialRow>(
+    `INSERT INTO testimonials (id, name, subject_type, subject_name, rating, quote)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     RETURNING id, name, subject_type AS "subjectType", subject_name AS "subjectName",
+       rating, quote, created_at AS "createdAt"`,
+    [randomUUID(), name, subjectType, subjectName, rating, quote],
+  );
+  res.status(201).json(publicTestimonial(result.rows[0]));
+}));
 
 type ServiceRow = Omit<ServiceListing, 'businessName' | 'startingPrice'> & {
   businessName: string | null;
