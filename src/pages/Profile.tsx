@@ -6,6 +6,8 @@ import { ReferralForm } from '../components/ReferralForm';
 import { ReferralStats } from '../components/ReferralStats';
 import { ReferralList } from '../components/ReferralList';
 import { SocialEngagement } from '../components/SocialEngagement';
+import { AccountSettings } from '../components/AccountSettings';
+import { formatBrazilianDocument } from '../utils/brazilianDocument';
 
 export function ProfilePage() {
   const auth = useAuth();
@@ -37,6 +39,10 @@ export function ProfilePage() {
               <p>{auth.user.email}</p>
             </div>
             <div className="info-item">
+              <label>{auth.user.documentType?.toUpperCase() ?? 'CPF/CNPJ'}</label>
+              <p>{auth.user.documentNumber ? formatBrazilianDocument(auth.user.documentNumber) : 'Não informado'}</p>
+            </div>
+            <div className="info-item">
               <label>Tipo de Conta</label>
               <p>{auth.user.accountType === 'customer' ? 'Cliente' : 'Lojista'}</p>
             </div>
@@ -55,11 +61,22 @@ export function ProfilePage() {
           </div>
         </section>
 
-        {auth.user.accountType === 'customer' && !converted && (
+        <AccountSettings key={auth.user.id} user={auth.user} />
+
+        {auth.user.accountType === 'customer' && auth.user.canCreateStore && !converted && (
           <section className="profile-section">
             <ConvertToMerchantForm
               onSuccess={() => setConverted(true)}
             />
+          </section>
+        )}
+
+        {auth.user.accountType === 'customer' && !auth.user.canCreateStore && (
+          <section className="profile-section">
+            <p>O cadastro de loja fica disponível após autorização de um administrador.</p>
+            <button type="button" className="secondary-btn" onClick={() => void auth.refreshUser().catch((error: unknown) => {
+              window.alert(error instanceof Error ? error.message : 'Não foi possível atualizar o perfil.');
+            })}>Atualizar autorização</button>
           </section>
         )}
 
@@ -156,6 +173,51 @@ export function ProfilePage() {
           color: #333;
           margin: 0;
           word-break: break-word;
+        }
+
+        .account-settings-form {
+          display: grid;
+          gap: 16px;
+          margin-top: 16px;
+        }
+
+        .account-settings-form label {
+          display: grid;
+          gap: 6px;
+          font-weight: 600;
+          color: #333;
+        }
+
+        .account-settings-form input,
+        .account-settings-form textarea {
+          width: 100%;
+          padding: 10px 12px;
+          border: 1px solid #bbb;
+          border-radius: 6px;
+          background: white;
+          color: #222;
+          font: inherit;
+        }
+
+        .account-settings-form textarea {
+          resize: vertical;
+        }
+
+        .account-settings-actions {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 12px;
+          align-items: center;
+        }
+
+        .account-settings-error,
+        .account-settings-success {
+          margin-bottom: 12px;
+          color: #a51d2d;
+        }
+
+        .account-settings-success {
+          color: #237a3b;
         }
 
         .logout-section {

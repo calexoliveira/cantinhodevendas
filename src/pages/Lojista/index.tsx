@@ -104,6 +104,7 @@ export function PainelLojista() {
           <StoreLinks website={user.storeWebsite} socialLinks={user.storeSocialLinks} />
         </div>
         <div className="account-actions">
+          <Link to="/perfil" className="secondary-btn">Editar ou excluir conta</Link>
           <Link to="/lojistas" className="secondary-btn">Ver catálogo de lojistas</Link>
           <Link to="/produtos" className="primary-btn">Ver catálogo de produtos</Link>
         </div>

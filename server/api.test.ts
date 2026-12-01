@@ -49,6 +49,7 @@ test('accounts and products enforce store ownership', async () => {
     await control.query(await readFile(new URL('./migrations/007_authorization_and_documents.sql', import.meta.url), 'utf8'));
     await control.query(await readFile(new URL('./migrations/008_service_approval.sql', import.meta.url), 'utf8'));
     await control.query(await readFile(new URL('./migrations/015_testimonials.sql', import.meta.url), 'utf8'));
+    await control.query(await readFile(new URL('./migrations/016_store_authorization.sql', import.meta.url), 'utf8'));
     const { app } = await import('./app');
     testPool = (await import('./db')).pool;
     server = app.listen(0, '127.0.0.1');
@@ -176,7 +177,9 @@ test('accounts and products enforce store ownership', async () => {
 
     const registration = {
       name: 'Lojista Teste', email: 'lojista@example.invalid', password: 'test-password',
-      accountType: 'merchant', documentNumber: '52998224725', phone: '11999999999',
+      accountType: 'customer', documentNumber: '52998224725', phone: '11999999999',
+    };
+    const storeRegistration = {
       storeName: 'Loja Teste', businessAddress: 'Rua de teste',
       storeLogo: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/a9sAAAAASUVORK5CYII=',
       storeWebsite: 'https://loja.example.invalid',
@@ -184,25 +187,29 @@ test('accounts and products enforce store ownership', async () => {
     };
     const invalid = await request('/api/auth/register', 'POST', { ...registration, documentNumber: '123' });
     assert.equal(invalid.status, 400);
-    assert.equal((await request('/api/auth/register', 'POST', { ...registration, storeWebsite: 'javascript:alert(1)' })).status, 400);
-    assert.equal((await request('/api/auth/register', 'POST', { ...registration, storeLogo: 'data:image/svg+xml;base64,aGVsbG8=' })).status, 400);
-    assert.equal((await request('/api/auth/register', 'POST', {
-      ...registration, storeLogo: `data:image/png;base64,${Buffer.alloc(256 * 1024 + 1).toString('base64')}`,
-    })).status, 400);
     const created = await request('/api/auth/register', 'POST', registration);
     assert.equal(created.status, 201);
     const cookie = created.headers.get('set-cookie')?.split(';')[0];
     assert.ok(cookie);
     assert.match(created.headers.get('set-cookie') ?? '', /HttpOnly/i);
+    await control.query('UPDATE users SET can_create_store = true WHERE email = $1', [registration.email]);
+    assert.equal((await request('/api/auth/convert-to-merchant', 'POST', { ...storeRegistration, storeWebsite: 'javascript:alert(1)' }, cookie)).status, 400);
+    assert.equal((await request('/api/auth/convert-to-merchant', 'POST', { ...storeRegistration, storeLogo: 'data:image/svg+xml;base64,aGVsbG8=' }, cookie)).status, 400);
+    assert.equal((await request('/api/auth/convert-to-merchant', 'POST', {
+      ...storeRegistration, storeLogo: `data:image/png;base64,${Buffer.alloc(256 * 1024 + 1).toString('base64')}`,
+    }, cookie)).status, 400);
+    const converted = await request('/api/auth/convert-to-merchant', 'POST', storeRegistration, cookie);
+    assert.equal(converted.status, 200);
     const { user } = z.object({
       user: z.object({
         id: z.string(), storeId: z.string(), storeApproved: z.boolean(), isAdmin: z.boolean(), storeLogo: z.string(),
         storeWebsite: z.string(), storeSocialLinks: z.array(z.string()),
       }),
-    }).parse(await created.json());
+    }).parse(await converted.json());
     assert.ok(user.storeId);
-    assert.equal(user.storeApproved, false);
+    assert.equal(user.storeApproved, true);
     assert.equal(user.isAdmin, false);
+    await control.query('UPDATE stores SET is_approved = false WHERE id = $1', [user.storeId]);
     assert.equal((await request('/api/admin/stores/pending')).status, 401);
     assert.equal((await request(`/api/admin/stores/${user.storeId}/approval`, 'PATCH', undefined, cookie)).status, 403);
     assert.equal((await request('/api/products', 'POST', {}, cookie)).status, 403);
@@ -238,7 +245,7 @@ test('accounts and products enforce store ownership', async () => {
     const serviceLinksPath = `/api/services/${importedServices[0].id}/social-links`;
     assert.equal((await request(`/api/services/${publicService.id}`, 'PUT')).status, 401);
     assert.equal((await request(`/api/services/${publicService.id}`, 'DELETE')).status, 401);
-    assert.equal((await request(serviceLinksPath, 'PATCH', { socialLinks: [] }, cookie)).status, 403);
+    assert.equal((await request(serviceLinksPath, 'PATCH', { socialLinks: [] }, serviceCookie)).status, 403);
     assert.equal((await request(serviceLinksPath, 'PATCH', { socialLinks: ['javascript:alert(1)'] }, cookie)).status, 400);
     assert.equal((await request(serviceLinksPath, 'PATCH', { socialLinks: Array(11).fill('https://social.example.invalid') }, cookie)).status, 400);
     assert.equal((await request('/api/services/invalid/social-links', 'PATCH', { socialLinks: [] }, cookie)).status, 400);
@@ -276,16 +283,16 @@ test('accounts and products enforce store ownership', async () => {
     await control.query('UPDATE users SET is_admin = false WHERE id = $1', [user.id]);
     assert.equal((await request(`/api/services/${oldServiceId}`, 'PUT', serviceEdit, cookie)).status, 403);
     assert.equal((await request(`/api/services/${oldServiceId}`, 'DELETE', undefined, cookie)).status, 403);
-    assert.equal(user.storeLogo, registration.storeLogo);
-    assert.equal(user.storeWebsite, registration.storeWebsite);
-    assert.deepEqual(user.storeSocialLinks, registration.storeSocialLinks);
+    assert.equal(user.storeLogo, storeRegistration.storeLogo);
+    assert.equal(user.storeWebsite, storeRegistration.storeWebsite);
+    assert.deepEqual(user.storeSocialLinks, storeRegistration.storeSocialLinks);
     const stores = z.array(z.object({
       id: z.string(), logo: z.string().nullable(), website: z.string().nullable(), socialLinks: z.array(z.string()),
     })).parse(await (await request('/api/stores')).json());
     const createdStore = stores.find((store) => store.id === user.storeId);
-    assert.equal(createdStore?.logo, registration.storeLogo);
-    assert.equal(createdStore?.website, registration.storeWebsite);
-    assert.deepEqual(createdStore?.socialLinks, registration.storeSocialLinks);
+    assert.equal(createdStore?.logo, storeRegistration.storeLogo);
+    assert.equal(createdStore?.website, storeRegistration.storeWebsite);
+    assert.deepEqual(createdStore?.socialLinks, storeRegistration.storeSocialLinks);
     const profile = { storeLogo: null, storeWebsite: null, storeSocialLinks: ['https://social.example.invalid/novo'] };
     assert.equal((await request('/api/stores/profile', 'PATCH', profile)).status, 401);
     assert.equal((await request('/api/stores/profile', 'PATCH', { ...profile, storeSocialLinks: ['javascript:alert(1)'] }, cookie)).status, 400);
@@ -308,7 +315,7 @@ test('accounts and products enforce store ownership', async () => {
 
     const product = {
       name: 'Produto teste', category: 'Pet Shop', price: 25, rating: 5, reviews: 999,
-      image: registration.storeLogo, description: 'Descrição teste', stock: 3,
+      image: storeRegistration.storeLogo, description: 'Descrição teste', stock: 3,
       warrantyMonths: 12, deliveryDays: 3, storeId: 'outra-loja',
       condition: 'novo', gtin: '7894900011517', discountPercent: 12.5,
       brand: 'Marca', model: 'Modelo', color: 'Azul', size: 'M', weightKg: 0.125,
@@ -408,15 +415,22 @@ test('accounts and products enforce store ownership', async () => {
     assert.equal((await request(`/api/products/${maximumImageProduct.id}`, 'DELETE', undefined, cookie)).status, 204);
     const second = await request('/api/auth/register', 'POST', {
       ...registration, email: 'outro@example.invalid',
-      storeLogo: undefined, storeWebsite: undefined, storeSocialLinks: undefined,
+      documentNumber: '12345678909',
     });
+    assert.equal(second.status, 201);
     const secondCookie = second.headers.get('set-cookie')?.split(';')[0];
     assert.ok(secondCookie);
+    await control.query('UPDATE users SET can_create_store = true WHERE email = $1', ['outro@example.invalid']);
+    const secondConverted = await request('/api/auth/convert-to-merchant', 'POST', {
+      storeName: storeRegistration.storeName, businessAddress: storeRegistration.businessAddress,
+    }, secondCookie);
+    assert.equal(secondConverted.status, 200);
     const secondUser = z.object({ user: z.object({
       storeId: z.string(), storeApproved: z.boolean(), storeLogo: z.null(),
       storeWebsite: z.null(), storeSocialLinks: z.array(z.string()),
-    }) }).parse(await second.json()).user;
-    assert.equal(secondUser.storeApproved, false);
+    }) }).parse(await secondConverted.json()).user;
+    assert.equal(secondUser.storeApproved, true);
+    await control.query('UPDATE stores SET is_approved = false WHERE id = $1', [secondUser.storeId]);
     assert.deepEqual(secondUser.storeSocialLinks, []);
     assert.equal((await request('/api/products', 'POST', {}, secondCookie)).status, 403);
     assert.equal((await request('/api/stores/profile', 'PATCH', {

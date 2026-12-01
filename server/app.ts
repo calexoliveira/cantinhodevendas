@@ -27,6 +27,7 @@ type UserRow = {
   email: string;
   accountType: 'customer' | 'merchant';
   isAdmin: boolean;
+  canCreateStore: boolean;
   storeApproved: boolean | null;
   documentNumber: string | null;
   documentType: 'cpf' | 'cnpj' | null;
@@ -41,7 +42,7 @@ type UserRow = {
 };
 
 const userQuery = `SELECT u.id, u.name, u.email, u.account_type AS "accountType",
-  u.is_admin AS "isAdmin", u.document_number AS "documentNumber",
+  u.is_admin AS "isAdmin", u.can_create_store AS "canCreateStore", u.document_number AS "documentNumber",
   u.document_type AS "documentType", u.phone, u.address, s.id AS "storeId",
   s.is_approved AS "storeApproved",
   s.name AS "storeName", s.address AS "businessAddress", s.logo AS "storeLogo",
@@ -78,14 +79,7 @@ const registrationSchema = z.object({
   accountType: z.enum(['customer', 'merchant']),
   documentNumber: z.string().max(32).refine(isValidBrazilianDocument, 'CPF ou CNPJ inválido.'),
   phone: z.string().trim().min(1).max(30),
-  storeName: z.string().trim().max(120).optional(),
-  businessAddress: z.string().trim().max(500).optional(),
-  storeLogo: storeProfileSchema.shape.storeLogo.optional(),
-  storeWebsite: storeProfileSchema.shape.storeWebsite.optional(),
-  storeSocialLinks: storeProfileSchema.shape.storeSocialLinks.optional(),
-}).refine((value) => value.accountType !== 'merchant' || (value.storeName && value.businessAddress), {
-  message: 'Informe o nome e o endereço da loja.',
-});
+}).strict();
 
 const productImage = z.string().max(2796230).regex(/^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/)
   .refine((value) => {
@@ -199,15 +193,33 @@ async function authenticatedUser(req: Request): Promise<UserRow | null> {
   return result.rows[0] ?? null;
 }
 
-async function createSession(userId: string, res: express.Response) {
+async function createSession(userId: string, passwordHash: string, res: express.Response): Promise<boolean> {
   const token = randomBytes(32).toString('hex');
-  await pool.query(insertSessionSql, [hashToken(token), userId]);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const account = await client.query<{ password_hash: string }>(
+      'SELECT password_hash FROM users WHERE id = $1 FOR UPDATE', [userId],
+    );
+    if (!account.rowCount || account.rows[0].password_hash !== passwordHash) {
+      await client.query('ROLLBACK');
+      return false;
+    }
+    await client.query(insertSessionSql, [hashToken(token), userId]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
   res.cookie('cantinhodevendas_session', token, { ...cookieOptions, maxAge: 7 * 24 * 60 * 60 * 1000 });
+  return true;
 }
 
 export const app = express();
 app.disable('x-powered-by');
-app.use(['/api/auth/register', '/api/stores/profile'], express.json({ limit: '400kb' }));
+app.use(['/api/auth/register', '/api/auth/convert-to-merchant', '/api/stores/profile'], express.json({ limit: '400kb' }));
 app.use('/api/products', express.json({ limit: '3mb' }));
 app.use('/api/services/import', express.json({ limit: '4mb' }));
 app.use('/api/services', express.json({ limit: '256kb' }));
@@ -226,6 +238,14 @@ app.use((req, res, next) => {
 const authLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Muitas tentativas. Tente novamente mais tarde.' },
+});
+
+const accountChangeLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Muitas tentativas. Tente novamente mais tarde.' },
@@ -714,6 +734,10 @@ app.post('/api/auth/register', authLimit, asyncRoute(async (req, res) => {
     return;
   }
   const data = parsed.data;
+  if (data.accountType !== 'customer') {
+    res.status(400).json({ error: 'Crie uma conta de usuário antes de cadastrar sua loja.' });
+    return;
+  }
   const passwordHash = await bcrypt.hash(data.password, 12);
   const client = await pool.connect();
   const token = randomBytes(32).toString('hex');
@@ -729,14 +753,6 @@ app.post('/api/auth/register', authLimit, asyncRoute(async (req, res) => {
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
       [userId, data.name, data.email, passwordHash, data.accountType, digits, identifyBrazilianDocument(digits), data.phone],
     );
-    if (data.accountType === 'merchant') {
-      await client.query(
-        'INSERT INTO stores (id, owner_id, name, address, logo, website, social_links) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-        [randomUUID(), userId, data.storeName, data.businessAddress, data.storeLogo ?? null,
-          data.storeWebsite ?? null, data.storeSocialLinks ?? []],
-      );
-    }
-    
     if (referralCode) {
       const link = await client.query<{ referrer_id: string }>(
         'SELECT referrer_id FROM referral_links WHERE referral_code = $1',
@@ -814,7 +830,10 @@ app.post('/api/auth/login', authLimit, asyncRoute(async (req, res) => {
     res.status(401).json({ error: 'E-mail ou senha inválidos.' });
     return;
   }
-  await createSession(account.id, res);
+  if (!(await createSession(account.id, account.password_hash, res))) {
+    res.status(401).json({ error: 'E-mail ou senha inválidos.' });
+    return;
+  }
   const user = await pool.query<UserRow>(`${userQuery} WHERE u.id = $1`, [account.id]);
   res.json({ user: user.rows[0] });
 }));
@@ -823,6 +842,95 @@ app.post('/api/auth/logout', asyncRoute(async (req, res) => {
   const token: unknown = req.cookies?.cantinhodevendas_session;
   if (typeof token === 'string') {
     await pool.query('DELETE FROM sessions WHERE token_hash = $1', [hashToken(token)]);
+  }
+  res.clearCookie('cantinhodevendas_session', cookieOptions);
+  res.status(204).end();
+}));
+
+const currentPasswordSchema = z.string().min(1).max(72).refine((value) => !bcrypt.truncates(value));
+const accountUpdateSchema = z.object({
+  name: registrationSchema.shape.name,
+  phone: registrationSchema.shape.phone,
+  address: z.string().trim().max(500),
+  currentPassword: currentPasswordSchema,
+  newPassword: registrationSchema.shape.password.optional(),
+}).strict();
+
+app.patch('/api/auth/account', accountChangeLimit, asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  const parsed = accountUpdateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Dados inválidos. Confira os campos e a nova senha.' });
+    return;
+  }
+  const data = parsed.data;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const account = await client.query<{ password_hash: string }>(
+      'SELECT password_hash FROM users WHERE id = $1 FOR UPDATE', [user.id],
+    );
+    if (!account.rowCount || !(await bcrypt.compare(data.currentPassword, account.rows[0].password_hash))) {
+      await client.query('ROLLBACK');
+      res.status(403).json({ error: 'Senha atual incorreta.' });
+      return;
+    }
+    const passwordHash = data.newPassword ? await bcrypt.hash(data.newPassword, 12) : account.rows[0].password_hash;
+    await client.query(
+      'UPDATE users SET name = $1, phone = $2, address = $3, password_hash = $4 WHERE id = $5',
+      [data.name, data.phone, data.address, passwordHash, user.id],
+    );
+    if (data.newPassword) {
+      const token: unknown = req.cookies?.cantinhodevendas_session;
+      if (typeof token !== 'string') throw new Error('Sessão autenticada sem token.');
+      await client.query('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [user.id, hashToken(token)]);
+    }
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+  res.json({ user: { ...user, name: data.name, phone: data.phone, address: data.address } });
+}));
+
+app.delete('/api/auth/account', accountChangeLimit, asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  const parsed = z.object({ currentPassword: currentPasswordSchema }).strict().safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Informe sua senha atual.' });
+    return;
+  }
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const account = await client.query<{ password_hash: string }>(
+      'SELECT password_hash FROM users WHERE id = $1 FOR UPDATE', [user.id],
+    );
+    if (!account.rowCount || !(await bcrypt.compare(parsed.data.currentPassword, account.rows[0].password_hash))) {
+      await client.query('ROLLBACK');
+      res.status(403).json({ error: 'Senha atual incorreta.' });
+      return;
+    }
+    await client.query('DELETE FROM products WHERE store_id IN (SELECT id FROM stores WHERE owner_id = $1)', [user.id]);
+    await client.query('DELETE FROM services WHERE owner_id = $1', [user.id]);
+    await client.query('DELETE FROM stores WHERE owner_id = $1', [user.id]);
+    await client.query('DELETE FROM users WHERE id = $1', [user.id]);
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
   }
   res.clearCookie('cantinhodevendas_session', cookieOptions);
   res.status(204).end();
@@ -841,6 +949,141 @@ app.patch('/api/auth/address', asyncRoute(async (req, res) => {
   }
   await pool.query('UPDATE users SET address = $1 WHERE id = $2', [parsed.data.address, user.id]);
   res.json({ user: { ...user, address: parsed.data.address } });
+}));
+
+const adminUserQuery = `SELECT id, name, email, phone, address,
+  document_number AS "documentNumber", document_type AS "documentType",
+  account_type AS "accountType", is_admin AS "isAdmin", can_create_store AS "canCreateStore" FROM users`;
+
+app.get('/api/admin/users', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  if (!user.isAdmin) {
+    res.status(403).json({ error: 'Apenas administradores podem gerenciar usuários.' });
+    return;
+  }
+  const result = await pool.query(`${adminUserQuery} ORDER BY name, id`);
+  res.json(result.rows);
+}));
+
+app.patch('/api/admin/users/:id/store-authorization', asyncRoute(async (req, res) => {
+  const admin = await authenticatedUser(req);
+  if (!admin) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  if (!admin.isAdmin) {
+    res.status(403).json({ error: 'Apenas administradores podem autorizar o cadastro de lojas.' });
+    return;
+  }
+  const id = z.string().uuid().safeParse(req.params.id);
+  const parsed = z.object({ authorized: z.boolean() }).strict().safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(400).json({ error: 'Usuário ou autorização inválidos.' });
+    return;
+  }
+  const result = await pool.query(
+    `UPDATE users SET can_create_store = $1 WHERE id = $2 AND account_type = 'customer'
+     AND NOT EXISTS (SELECT 1 FROM stores WHERE owner_id = users.id)
+     AND EXISTS (SELECT 1 FROM users WHERE id = $3 AND is_admin)
+     RETURNING id`,
+    [parsed.data.authorized, id.data, admin.id],
+  );
+  if (!result.rowCount) {
+    res.status(409).json({ error: 'Usuário não encontrado, já possui loja ou não pode ser autorizado.' });
+    return;
+  }
+  const updated = await pool.query(`${adminUserQuery} WHERE id = $1`, [id.data]);
+  res.json(updated.rows[0]);
+}));
+
+const adminUserUpdateSchema = z.object({
+  name: registrationSchema.shape.name,
+  email: registrationSchema.shape.email,
+  phone: registrationSchema.shape.phone,
+  address: z.string().trim().max(500),
+  documentNumber: registrationSchema.shape.documentNumber,
+  currentPassword: currentPasswordSchema,
+  newPassword: registrationSchema.shape.password.optional(),
+}).strict();
+
+app.patch('/api/admin/users/:id', accountChangeLimit, asyncRoute(async (req, res) => {
+  const admin = await authenticatedUser(req);
+  if (!admin) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  if (!admin.isAdmin) {
+    res.status(403).json({ error: 'Apenas administradores podem gerenciar usuários.' });
+    return;
+  }
+  const id = z.string().uuid().safeParse(req.params.id);
+  const parsed = adminUserUpdateSchema.safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(400).json({ error: 'Dados do usuário inválidos. Confira os campos, o documento e a senha.' });
+    return;
+  }
+  const data = parsed.data;
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const adminAccount = await client.query<{ password_hash: string; is_admin: boolean }>(
+      'SELECT password_hash, is_admin FROM users WHERE id = $1 FOR UPDATE', [admin.id],
+    );
+    if (!adminAccount.rowCount || !adminAccount.rows[0].is_admin
+        || !(await bcrypt.compare(data.currentPassword, adminAccount.rows[0].password_hash))) {
+      await client.query('ROLLBACK');
+      res.status(403).json({ error: 'Senha de administrador incorreta ou acesso revogado.' });
+      return;
+    }
+    const target = await client.query<{ email: string }>(
+      'SELECT email FROM users WHERE id = $1 FOR UPDATE', [id.data],
+    );
+    if (!target.rowCount) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Usuário não encontrado.' });
+      return;
+    }
+    const document = getDocumentDigits(data.documentNumber);
+    const passwordHash = data.newPassword ? await bcrypt.hash(data.newPassword, 12) : null;
+    await client.query(
+      `UPDATE users SET name = $1, email = $2, phone = $3, address = $4, document_number = $5,
+       document_type = $6, password_hash = COALESCE($7, password_hash) WHERE id = $8`,
+      [data.name, data.email, data.phone, data.address, document,
+        identifyBrazilianDocument(document), passwordHash, id.data],
+    );
+    if (data.newPassword || data.email !== target.rows[0].email) {
+      if (id.data === admin.id) {
+        const token: unknown = req.cookies?.cantinhodevendas_session;
+        if (typeof token !== 'string') throw new Error('Sessão autenticada sem token.');
+        await client.query('DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2', [id.data, hashToken(token)]);
+      } else {
+        await client.query('DELETE FROM sessions WHERE user_id = $1', [id.data]);
+      }
+    }
+    const updated = await client.query(`${adminUserQuery} WHERE id = $1`, [id.data]);
+    await client.query('COMMIT');
+    res.json(updated.rows[0]);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505'
+        && 'constraint' in error) {
+      if (error.constraint === 'users_email_key') {
+        res.status(409).json({ error: 'Este e-mail já está cadastrado.' });
+        return;
+      }
+      if (error.constraint === 'users_document_number_uidx') {
+        res.status(409).json({ error: 'Este CPF/CNPJ já está cadastrado em uma conta.' });
+        return;
+      }
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
 }));
 
 app.get('/api/admin/stores/pending', asyncRoute(async (req, res) => {
@@ -944,7 +1187,11 @@ app.post('/api/auth/convert-to-merchant', asyncRoute(async (req, res) => {
     storeLogo: storeProfileSchema.shape.storeLogo.optional(),
     storeWebsite: storeProfileSchema.shape.storeWebsite.optional(),
     storeSocialLinks: storeProfileSchema.shape.storeSocialLinks.optional(),
-  }).safeParse(req.body);
+    cnpj: z.string().max(32).refine(
+      (value) => identifyBrazilianDocument(value) === 'cnpj' && isValidBrazilianDocument(value),
+      'Informe um CNPJ válido.',
+    ).optional(),
+  }).strict().safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados da loja inválidos.' });
     return;
@@ -953,15 +1200,48 @@ app.post('/api/auth/convert-to-merchant', asyncRoute(async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    await client.query('UPDATE users SET account_type = $1 WHERE id = $2', ['merchant', user.id]);
+    const account = await client.query<{ account_type: string; document_type: string | null; can_create_store: boolean }>(
+      'SELECT account_type, document_type, can_create_store FROM users WHERE id = $1 FOR UPDATE', [user.id],
+    );
+    if (!account.rowCount || account.rows[0].account_type !== 'customer') {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'Esta conta já é de um lojista.' });
+      return;
+    }
+    if (!account.rows[0].can_create_store) {
+      await client.query('ROLLBACK');
+      res.status(403).json({ error: 'O cadastro de loja depende de autorização de um administrador.' });
+      return;
+    }
+    if (data.cnpj && account.rows[0].document_type !== 'cpf') {
+      await client.query('ROLLBACK');
+      res.status(400).json({ error: 'Somente um CPF pode ser substituído por CNPJ no cadastro da loja.' });
+      return;
+    }
     await client.query(
-      'INSERT INTO stores (id, owner_id, name, address, logo, website, social_links) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+      `UPDATE users SET account_type = 'merchant', can_create_store = false,
+       document_number = COALESCE($1, document_number),
+       document_type = CASE WHEN $1::text IS NULL THEN document_type ELSE 'cnpj' END WHERE id = $2`,
+      [data.cnpj ? getDocumentDigits(data.cnpj) : null, user.id],
+    );
+    await client.query(
+      'INSERT INTO stores (id, owner_id, name, address, logo, website, social_links, is_approved) VALUES ($1, $2, $3, $4, $5, $6, $7, true)',
       [randomUUID(), user.id, data.storeName, data.businessAddress, data.storeLogo ?? null,
         data.storeWebsite ?? null, data.storeSocialLinks ?? []],
     );
     await client.query('COMMIT');
   } catch (error) {
     await client.query('ROLLBACK');
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505'
+        && 'constraint' in error && error.constraint === 'users_document_number_uidx') {
+      res.status(409).json({ error: 'Este CNPJ já está cadastrado em uma conta.' });
+      return;
+    }
+    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505'
+        && 'constraint' in error && error.constraint === 'stores_one_per_owner') {
+      res.status(409).json({ error: 'Esta conta já possui uma loja.' });
+      return;
+    }
     throw error;
   } finally {
     client.release();
@@ -980,32 +1260,7 @@ app.post('/api/stores', asyncRoute(async (req, res) => {
     res.status(403).json({ error: 'Apenas lojistas podem criar lojas.' });
     return;
   }
-  const parsed = z.object({
-    name: z.string().trim().min(1).max(120),
-    address: z.string().trim().min(1).max(500),
-    logo: storeProfileSchema.shape.storeLogo.optional(),
-    website: storeProfileSchema.shape.storeWebsite.optional(),
-    socialLinks: storeProfileSchema.shape.storeSocialLinks.optional(),
-  }).safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Dados da loja inválidos.' });
-    return;
-  }
-  const data = parsed.data;
-  const storeId = randomUUID();
-  await pool.query(
-    'INSERT INTO stores (id, owner_id, name, address, logo, website, social_links) VALUES ($1, $2, $3, $4, $5, $6, $7)',
-    [storeId, user.id, data.name, data.address, data.logo ?? null, data.website ?? null, data.socialLinks ?? []],
-  );
-  res.status(201).json({
-    id: storeId,
-    name: data.name,
-    address: data.address,
-    logo: data.logo ?? null,
-    website: data.website ?? null,
-    socialLinks: data.socialLinks ?? [],
-    isApproved: false,
-  });
+  res.status(409).json({ error: 'Cada conta pode cadastrar apenas uma loja.' });
 }));
 
 app.get('/api/merchant/stores', asyncRoute(async (req, res) => {
@@ -1082,7 +1337,7 @@ app.patch('/api/stores/:storeId', asyncRoute(async (req, res) => {
   }
   updateValues.push(storeId.data, user.id);
   const result = await pool.query(
-    `UPDATE stores SET ${updateFields.join(', ')} WHERE id = $${paramIndex + 1} AND owner_id = $${paramIndex + 2} RETURNING id, name, address, logo, website, social_links AS "socialLinks", is_approved AS "isApproved"`,
+    `UPDATE stores SET ${updateFields.join(', ')} WHERE id = $${paramIndex} AND owner_id = $${paramIndex + 1} RETURNING id, name, address, logo, website, social_links AS "socialLinks", is_approved AS "isApproved"`,
     updateValues,
   );
   if (!result.rowCount) {
@@ -1447,6 +1702,10 @@ app.post('/api/referrals/claim', asyncRoute(async (req, res) => {
 // GET /api/referrals/:referralCode/status - Check referral status (public endpoint)
 app.get('/api/referrals/:referralCode/status', asyncRoute(async (req, res) => {
   const { referralCode } = req.params;
+  if (typeof referralCode !== 'string') {
+    res.status(400).json({ error: 'Código de referência inválido.' });
+    return;
+  }
 
   const result = await pool.query<{ has_registrations: boolean }>(
     `SELECT EXISTS (

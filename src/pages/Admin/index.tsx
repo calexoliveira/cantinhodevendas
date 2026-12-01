@@ -8,6 +8,7 @@ import { demoStore } from '../../data/stores';
 import { ServiceAdmin } from './ServiceAdmin';
 import { ServiceApprovals } from './ServiceApprovals';
 import { StoreApprovals } from './StoreApprovals';
+import { UserAdmin } from './UserAdmin';
 import type { Product } from '../../data/products';
 
 export function Admin() {
@@ -50,6 +51,7 @@ export function Admin() {
       {error ? <p className="auth-error" role="alert">{error}</p> : null}
       <StoreApprovals />
       <ServiceApprovals />
+      <UserAdmin />
 
       <section className="admin-metrics">
         <div className="metric-card">

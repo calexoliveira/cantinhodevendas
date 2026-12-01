@@ -1,11 +1,18 @@
 import { useCallback, useState } from 'react';
 import { useAuth } from '../context/useAuth';
 import { errorMessage } from '../api';
+import { StoreProfileFields } from './StoreProfileFields';
+import { parseStoreProfile, type StoreProfileForm } from '../utils/storeProfile';
+import { formatBrazilianDocument, isValidBrazilianDocument, identifyBrazilianDocument } from '../utils/brazilianDocument';
 
 export function ConvertToMerchantForm({ onSuccess }: { onSuccess?: () => void }) {
   const auth = useAuth();
   const [storeName, setStoreName] = useState('');
   const [businessAddress, setBusinessAddress] = useState('');
+  const [changeDocument, setChangeDocument] = useState(false);
+  const [cnpj, setCnpj] = useState('');
+  const [storeProfile, setStoreProfile] = useState<StoreProfileForm>({ logo: null, website: '', socialLinks: '' });
+  const [logoLoading, setLogoLoading] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -14,9 +21,14 @@ export function ConvertToMerchantForm({ onSuccess }: { onSuccess?: () => void })
     setError('');
     setLoading(true);
     try {
+      if (changeDocument && (identifyBrazilianDocument(cnpj) !== 'cnpj' || !isValidBrazilianDocument(cnpj))) {
+        throw new Error('Informe um CNPJ válido.');
+      }
       await auth.convertToMerchant({
         storeName: storeName.trim(),
         businessAddress: businessAddress.trim(),
+        ...(changeDocument ? { cnpj } : {}),
+        ...parseStoreProfile(storeProfile),
       });
       setStoreName('');
       setBusinessAddress('');
@@ -26,12 +38,12 @@ export function ConvertToMerchantForm({ onSuccess }: { onSuccess?: () => void })
     } finally {
       setLoading(false);
     }
-  }, [storeName, businessAddress, auth, onSuccess]);
+  }, [storeName, businessAddress, changeDocument, cnpj, storeProfile, auth, onSuccess]);
 
   return (
     <div className="convert-merchant-form">
       <h2>Transformar em Lojista</h2>
-      <p>Converta sua conta para lojista e comece a vender produtos na plataforma.</p>
+      <p>Cadastre sua loja nesta conta para começar a vender. Ela será publicada após o cadastro.</p>
       
       {error && <div className="error-message">{error}</div>}
       
@@ -64,9 +76,30 @@ export function ConvertToMerchantForm({ onSuccess }: { onSuccess?: () => void })
           />
         </div>
 
+        {auth.user?.documentType === 'cpf' ? (
+          <div className="form-group">
+            <label>
+              <input type="checkbox" checked={changeDocument} onChange={(event) => setChangeDocument(event.target.checked)} />
+              Substituir o CPF da conta por CNPJ
+            </label>
+            <small>A troca é opcional e só poderá ser feita agora. Depois, apenas um administrador poderá alterar o documento.</small>
+            {changeDocument ? (
+              <label>
+                CNPJ
+                <input value={cnpj} onChange={(event) => setCnpj(formatBrazilianDocument(event.target.value))}
+                  inputMode="numeric" maxLength={18} required placeholder="00.000.000/0000-00" />
+              </label>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div className="store-registration-fields">
+          <StoreProfileFields value={storeProfile} onChange={setStoreProfile} onReadingChange={setLogoLoading} />
+        </div>
+
         <button
           type="submit"
-          disabled={loading || !storeName.trim() || !businessAddress.trim()}
+          disabled={loading || logoLoading || !storeName.trim() || !businessAddress.trim()}
           className="btn btn-primary"
         >
           {loading ? 'Processando...' : 'Converter para Lojista'}
@@ -136,6 +169,32 @@ export function ConvertToMerchantForm({ onSuccess }: { onSuccess?: () => void })
           background: #f5f5f5;
           color: #999;
           cursor: not-allowed;
+        }
+
+        .form-group input[type="checkbox"] {
+          width: auto;
+          margin-right: 8px;
+        }
+
+        .store-registration-fields {
+          display: grid;
+          gap: 12px;
+          margin-bottom: 16px;
+        }
+
+        .store-registration-fields label {
+          display: grid;
+          gap: 6px;
+          color: #333;
+        }
+
+        .store-registration-fields input,
+        .store-registration-fields textarea {
+          width: 100%;
+          padding: 10px;
+          border: 1px solid #ddd;
+          border-radius: 4px;
+          font: inherit;
         }
 
         .btn {

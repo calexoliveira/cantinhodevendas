@@ -80,6 +80,7 @@ export function Conta() {
             {addressSaved ? <p className="account-feedback" role="status">Endereço salvo.</p> : null}
             {addressError ? <p className="auth-error" role="alert">{addressError}</p> : null}
           </form>
+          <Link to="/perfil" className="secondary-btn">Editar ou excluir conta</Link>
           <button type="button" className="primary-btn" onClick={logout}>
             Sair da conta
           </button>

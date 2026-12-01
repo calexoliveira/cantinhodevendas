@@ -1,10 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
-import type { AccountType } from '../../context/AuthContext';
 import { useAuth } from '../../context/useAuth';
 import { errorMessage } from '../../api';
-import { StoreProfileFields } from '../../components/StoreProfileFields';
-import { parseStoreProfile, type StoreProfileForm } from '../../utils/storeProfile';
 import {
   formatBrazilianDocument,
   getDocumentDigits,
@@ -12,30 +9,26 @@ import {
   isValidBrazilianDocument,
 } from '../../utils/brazilianDocument';
 
-function Cadastro({ accountType }: { accountType: AccountType }) {
+export function CadastroUsuario() {
   const navigate = useNavigate();
   const location = useLocation();
-  const referralCode = new URLSearchParams(location.search).get('ref')?.trim() || undefined;
+  const search = new URLSearchParams(location.search);
+  const referralCode = search.get('ref')?.trim() || undefined;
+  const forStore = search.get('loja') === '1';
   const { user, register } = useAuth();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [phone, setPhone] = useState('');
   const [documentNumber, setDocumentNumber] = useState('');
-  const [storeName, setStoreName] = useState('');
-  const [businessAddress, setBusinessAddress] = useState('');
-  const [storeProfile, setStoreProfile] = useState<StoreProfileForm>({ logo: null, website: '', socialLinks: '' });
-  const [logoLoading, setLogoLoading] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const isMerchant = accountType === 'merchant';
-  const accountPath = isMerchant ? '/lojista/painel' : '/conta';
   const documentType = identifyBrazilianDocument(documentNumber);
   const documentDigits = getDocumentDigits(documentNumber);
   const documentIsValid = isValidBrazilianDocument(documentNumber);
 
   if (user) {
-    return <Navigate to={user.accountType === 'merchant' ? '/lojista/painel' : '/conta'} replace />;
+    return <Navigate to={forStore ? '/perfil' : user.accountType === 'merchant' ? '/lojista/painel' : '/conta'} replace />;
   }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -54,14 +47,11 @@ function Cadastro({ accountType }: { accountType: AccountType }) {
         email,
         password,
         referralCode,
-        accountType,
+        accountType: 'customer',
         documentNumber,
         phone,
-        storeName,
-        businessAddress,
-        ...(isMerchant ? parseStoreProfile(storeProfile) : {}),
       });
-      navigate(accountPath);
+      navigate(forStore ? '/perfil' : '/conta');
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {
@@ -72,10 +62,10 @@ function Cadastro({ accountType }: { accountType: AccountType }) {
   return (
     <main className="login-shell">
       <section className="login-card registration-card">
-        <h1>{isMerchant ? 'Cadastro de lojista' : 'Cadastro de usuário'}</h1>
+        <h1>Cadastro de usuário</h1>
         <p>
-          {isMerchant
-            ? 'Informe seus dados e os dados da sua loja para criar seu perfil comercial.'
+          {forStore
+            ? 'Crie sua conta de usuário primeiro. Após autorização de um administrador, cadastre sua loja no perfil.'
             : 'Crie sua conta para comprar e acompanhar seus pedidos.'}
         </p>
 
@@ -133,35 +123,6 @@ function Cadastro({ accountType }: { accountType: AccountType }) {
             </small>
           </label>
 
-          {isMerchant ? (
-            <>
-              <label>
-                Nome da loja
-                <input
-                  type="text"
-                  autoComplete="organization"
-                  placeholder="Nome da sua loja"
-                  value={storeName}
-                  onChange={(event) => setStoreName(event.target.value)}
-                  required
-                />
-              </label>
-
-              <label>
-                Endereço comercial
-                <input
-                  type="text"
-                  autoComplete="street-address"
-                  placeholder="Rua, número, bairro, cidade e CEP"
-                  value={businessAddress}
-                  onChange={(event) => setBusinessAddress(event.target.value)}
-                  required
-                />
-              </label>
-              <StoreProfileFields value={storeProfile} onChange={setStoreProfile} onReadingChange={setLogoLoading} />
-            </>
-          ) : null}
-
           <label>
             E-mail
             <input
@@ -190,23 +151,25 @@ function Cadastro({ accountType }: { accountType: AccountType }) {
 
           {error ? <p className="auth-error" role="alert">{error}</p> : null}
 
-          <button type="submit" className="login-btn" disabled={busy || logoLoading}>
-            {isMerchant ? 'Criar cadastro da loja' : 'Criar conta'}
+          <button type="submit" className="login-btn" disabled={busy}>
+            Criar conta
           </button>
         </form>
 
         <p className="registration-login-link">
           Já tem cadastro? <Link to="/login">Entrar</Link>
+          {forStore ? ' e acesse seu perfil após receber autorização para cadastrar a loja.' : null}
         </p>
       </section>
     </main>
   );
 }
 
-export function CadastroUsuario() {
-  return <Cadastro accountType="customer" />;
-}
-
 export function CadastroLojista() {
-  return <Cadastro accountType="merchant" />;
+  const { user } = useAuth();
+  const location = useLocation();
+  if (user) return <Navigate to="/perfil" replace />;
+  const search = new URLSearchParams(location.search);
+  search.set('loja', '1');
+  return <Navigate to={`/cadastro/usuario?${search.toString()}`} replace />;
 }
