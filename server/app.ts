@@ -544,7 +544,7 @@ app.get('/api/auth/me', asyncRoute(async (req, res) => {
 }));
 
 app.get('/api/social/engagement', asyncRoute(async (req, res) => {
-  const storeId = process.env.SOCIAL_STORE_ID ?? '3c4ed741-3b7b-45f9-9846-016d8f3df654';
+  const storeId = process.env.SOCIAL_STORE_ID ?? '87f0f9ec-b065-409d-b9ef-ec3faf53244f';
   const [user, store] = await Promise.all([
     authenticatedUser(req),
     pool.query<{ social_links: string[] }>('SELECT social_links FROM stores WHERE id = $1', [storeId]),
