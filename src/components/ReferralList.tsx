@@ -49,15 +49,15 @@ export function ReferralList({ refreshTrigger }: ReferralListProps) {
   const getStatusIcon = (status: string) => {
     switch (status) {
       case 'completed':
-        return <CheckCircle className="text-green-500" size={20} />;
+        return <CheckCircle className="referral-status-completed" size={18} aria-hidden="true" />;
       case 'registered':
-        return <Clock className="text-orange-500" size={20} />;
+        return <Clock size={18} aria-hidden="true" />;
       case 'pending':
-        return <Clock className="text-gray-500" size={20} />;
+        return <Clock size={18} aria-hidden="true" />;
       case 'declined':
-        return <XCircle className="text-red-500" size={20} />;
+        return <XCircle className="referral-status-declined" size={18} aria-hidden="true" />;
       default:
-        return <Clock className="text-gray-400" size={20} />;
+        return <Clock size={18} aria-hidden="true" />;
     }
   };
 
@@ -77,71 +77,67 @@ export function ReferralList({ refreshTrigger }: ReferralListProps) {
 
   if (loading) {
     return (
-      <div className="bg-white rounded-lg shadow p-6">
-        <div className="text-center text-gray-500">Carregando...</div>
+      <div className="referral-panel">
+        <p className="referral-message" role="status">Carregando referências...</p>
       </div>
     );
   }
 
   if (error) {
     return (
-      <div className="bg-white rounded-lg shadow p-6">
-        <div className="text-center text-red-500">{error}</div>
+      <div className="referral-panel">
+        <p className="referral-error" role="alert">{error}</p>
       </div>
     );
   }
 
   return (
-    <div className="bg-white rounded-lg shadow overflow-hidden">
-      <div className="p-6 border-b">
-        <h3 className="text-xl font-semibold">Histórico de Referências</h3>
-      </div>
+    <div className="referral-panel">
+      <h3>Histórico de Referências</h3>
 
       {referrals.length === 0 ? (
-        <div className="p-6 text-center text-gray-500">
+        <div className="referral-empty">
           Nenhuma referência ainda. Comece a compartilhar seu link!
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full">
-            <thead className="bg-gray-50 border-b">
+        <div className="referral-table-scroll" tabIndex={0} role="region" aria-label="Histórico de referências">
+          <table className="referral-table">
+            <thead>
               <tr>
-                <th className="px-6 py-3 text-left text-sm font-medium text-gray-700">Código</th>
-                <th className="px-6 py-3 text-left text-sm font-medium text-gray-700">Usuário Referido</th>
-                <th className="px-6 py-3 text-left text-sm font-medium text-gray-700">Status</th>
-                <th className="px-6 py-3 text-left text-sm font-medium text-gray-700">Data de Criação</th>
-                <th className="px-6 py-3 text-left text-sm font-medium text-gray-700">Data de Registro</th>
+                <th scope="col">Código</th>
+                <th scope="col">Usuário Referido</th>
+                <th scope="col">Status</th>
+                <th scope="col">Data de Criação</th>
+                <th scope="col">Data de Registro</th>
               </tr>
             </thead>
-            <tbody className="divide-y">
+            <tbody>
               {referrals.map((referral) => (
-                <tr key={referral.id} className="hover:bg-gray-50">
-                  <td className="px-6 py-4 text-sm">
-                    <code className="bg-gray-100 px-2 py-1 rounded text-xs font-mono">
-                      {referral.referralCode}
-                    </code>
+                <tr key={referral.id}>
+                  <td>
+                    <code>{referral.referralCode}</code>
                   </td>
-                  <td className="px-6 py-4 text-sm">
+                  <td>
                     {referral.referredUser ? (
                       <div>
-                        <p className="font-medium text-gray-900">{referral.referredUser.name}</p>
-                        <p className="text-gray-500 text-xs">{referral.referredUser.email}</p>
+                        <p>{referral.referredUser.name}</p>
+                        <p className="referral-table-secondary">{referral.referredUser.email}</p>
                       </div>
                     ) : (
-                      <span className="text-gray-400">-</span>
+                      <span>–</span>
                     )}
                   </td>
-                  <td className="px-6 py-4 text-sm">
-                    <div className="flex items-center gap-2">
+                  <td>
+                    <div className="referral-status">
                       {getStatusIcon(referral.status)}
-                      <span className="text-gray-700">{getStatusLabel(referral.status)}</span>
+                      <span>{getStatusLabel(referral.status)}</span>
                     </div>
                   </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
+                  <td>
                     {formatDate(referral.createdAt)}
                   </td>
-                  <td className="px-6 py-4 text-sm text-gray-600">
-                    {referral.registeredAt ? formatDate(referral.registeredAt) : '-'}
+                  <td>
+                    {referral.registeredAt ? formatDate(referral.registeredAt) : '–'}
                   </td>
                 </tr>
               ))}

@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/useAuth';
 import { StoreLinks } from '../../components/StoreLinks';
+import { StoreLogo } from '../../components/StoreLogo';
 
 export function Lojistas() {
   const { merchants } = useAuth();
@@ -17,7 +18,7 @@ export function Lojistas() {
           {merchants.map((merchant) => (
             <article className="merchant-card" key={merchant.id}>
               <span className="account-label">Loja cadastrada</span>
-              {merchant.logo ? <img className="store-logo" src={merchant.logo} alt={`Logo de ${merchant.name}`} /> : null}
+              <StoreLogo name={merchant.name} logo={merchant.logo} />
               <h2>{merchant.name}</h2>
               <p>{merchant.address || 'Endereço comercial não informado.'}</p>
               <StoreLinks website={merchant.website} socialLinks={merchant.socialLinks} />

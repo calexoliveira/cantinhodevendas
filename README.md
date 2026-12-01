@@ -61,18 +61,9 @@ npm run dev
 
 O frontend usa a porta 4173 e encaminha `/api` para a API na porta 3001. Se mudar `PORT` no `.env`, ajuste também `API_PROXY_TARGET` para a URL local correspondente. A API precisa estar disponível para carregar contas, lojas e catálogo.
 
-### OAuth e engajamento social
+### Redes sociais
 
-O perfil pode exibir os ícones das redes oficiais e verificar inscrições no YouTube. Configure no `.env`:
-
-- `APP_BASE_URL`: origem pública do frontend, sem barra final.
-- `SOCIAL_STORE_ID`: identificador da loja cujas redes serão exibidas.
-- `YOUTUBE_CLIENT_ID` e `YOUTUBE_CLIENT_SECRET`: credenciais de um cliente OAuth Web do Google.
-- `YOUTUBE_CHANNEL_ID`: ID `UC...` do canal no YouTube.
-
-Cadastre `${APP_BASE_URL}/api/social/youtube/callback` como URI de redirecionamento autorizado no Google Cloud e habilite a YouTube Data API v3. Para produção, o aplicativo Google precisa concluir a verificação do escopo `youtube.readonly`.
-
-O OAuth usa PKCE e não armazena o token de acesso; ele é usado apenas para consultar se o visitante está inscrito no canal. Instagram, Facebook, TikTok e LinkedIn são exibidos como links, porque suas APIs públicas atuais não oferecem uma verificação suportada e confiável de seguidores para este caso.
+O perfil exibe links diretos para as redes sociais da loja indicada por `SOCIAL_STORE_ID` no `.env`, sem verificar inscrições ou seguidores.
 
 As migrações em `server/migrations` são aplicadas uma vez, em ordem de nome. Para mudanças futuras no banco, adicione uma nova migração numerada; não altere as já aplicadas. A migração 007 exige CPF/CNPJ únicos dentro de cada tabela; se já houver duplicidades em contas ou serviços, resolva-as antes de migrar. O seed insere a loja e os produtos de demonstração; execute-o com a API parada.
 

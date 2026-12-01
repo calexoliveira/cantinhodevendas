@@ -113,6 +113,30 @@ test('store registration and administrative user management enforce document rul
     );
     assert.equal(storedContacts.rows[0].website, contacts.website);
     assert.deepEqual(storedContacts.rows[0].social_links, contacts.socialLinks);
+    const logo = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l/0AAAAASUVORK5CYII=';
+    const withLogo = await request(storePath, 'PATCH', { ...contacts, logo }, firstCookie);
+    assert.equal(withLogo.status, 200);
+    assert.equal(z.object({ logo: z.string() }).parse(await withLogo.json()).logo, logo);
+    const largestLogo = `data:image/png;base64,${Buffer.alloc(256 * 1024).toString('base64')}`;
+    const longLink = `https://example.invalid/${'界'.repeat(2024)}`;
+    const largeProfile = { logo: largestLogo, website: longLink, socialLinks: Array(10).fill(longLink) };
+    assert.ok(Buffer.byteLength(JSON.stringify(largeProfile)) > 400 * 1024);
+    const largeUpdate = await request(storePath, 'PATCH', largeProfile, firstCookie);
+    assert.equal(largeUpdate.status, 200);
+    assert.deepEqual(z.object({ logo: z.string(), website: z.string(), socialLinks: z.array(z.string()) })
+      .parse(await largeUpdate.json()), largeProfile);
+    const legacyUpdate = await request('/api/stores/profile', 'PATCH', {
+      storeLogo: largestLogo, storeWebsite: longLink, storeSocialLinks: largeProfile.socialLinks,
+    }, firstCookie);
+    assert.equal(legacyUpdate.status, 200);
+    const oversizedLogo = `data:image/png;base64,${Buffer.alloc(256 * 1024 + 1).toString('base64')}`;
+    assert.equal((await request(storePath, 'PATCH', { logo: oversizedLogo }, firstCookie)).status, 400);
+    assert.equal((await request(storePath, 'PATCH', { logo: 'x'.repeat(512 * 1024) }, firstCookie)).status, 413);
+    assert.equal((await request('/api/auth/login', 'POST', { password: 'x'.repeat(33 * 1024) })).status, 413);
+    const clearedLogo = await request(storePath, 'PATCH', { ...contacts, logo: null }, firstCookie);
+    assert.equal(clearedLogo.status, 200);
+    assert.deepEqual(z.object({ logo: z.null(), website: z.string(), socialLinks: z.array(z.string()) })
+      .parse(await clearedLogo.json()), { logo: null, ...contacts });
 
     assert.equal((await request('/api/auth/convert-to-merchant', 'POST', { ...store, cnpj: '123' }, secondCookie)).status, 400);
     const changed = await request('/api/auth/convert-to-merchant', 'POST', { ...store, cnpj: '11.222.333/0001-81' }, secondCookie);

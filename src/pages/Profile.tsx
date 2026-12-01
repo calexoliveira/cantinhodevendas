@@ -8,6 +8,7 @@ import { ReferralList } from '../components/ReferralList';
 import { SocialEngagement } from '../components/SocialEngagement';
 import { AccountSettings } from '../components/AccountSettings';
 import { formatBrazilianDocument } from '../utils/brazilianDocument';
+import '../components/referrals.css';
 
 export function ProfilePage() {
   const auth = useAuth();
@@ -258,29 +259,6 @@ export function ProfilePage() {
         .social-engagement-item svg {
           width: 22px;
           height: 22px;
-        }
-
-        .social-connect {
-          color: #1167b1;
-          font-weight: 600;
-          font-size: 13px;
-        }
-
-        .social-verified {
-          color: #237a3b;
-          display: flex;
-          align-items: center;
-          gap: 5px;
-          font-size: 13px;
-        }
-
-        .social-notice, .social-disclaimer {
-          color: #666;
-          font-size: 13px;
-        }
-
-        .social-disclaimer {
-          margin-top: 16px;
         }
 
         .btn {

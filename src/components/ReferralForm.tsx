@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Copy, Share2 } from 'lucide-react';
+import { Check, Copy, Share2 } from 'lucide-react';
 
 interface ReferralFormProps {
   onReferralCreated?: () => void;
@@ -16,6 +16,7 @@ export function ReferralForm({ onReferralCreated }: ReferralFormProps) {
   const [referral, setReferral] = useState<ReferralResponse | null>(null);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const [shareOptionsOpen, setShareOptionsOpen] = useState(false);
 
   const createReferral = async () => {
     setLoading(true);
@@ -46,77 +47,102 @@ export function ReferralForm({ onReferralCreated }: ReferralFormProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(false), 2000);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
   const copyToClipboard = async () => {
-    if (referral) {
+    if (!referral) return;
+    setError('');
+    try {
       await navigator.clipboard.writeText(referral.referralUrl);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError('Não foi possível copiar o link. Selecione e copie o endereço manualmente.');
     }
   };
 
-  const shareUrl = () => {
-    if (referral && navigator.share) {
-      navigator.share({
-        title: 'Junte-se ao Cantinho de Vendas!',
-        text: 'Cadastre-se usando meu link de referência e ganhe recompensas!',
-        url: referral.referralUrl,
-      });
+  const shareUrl = async () => {
+    if (!referral) return;
+    setError('');
+    if (!navigator.share) {
+      setShareOptionsOpen((open) => !open);
+      return;
+    }
+    try {
+      await navigator.share({ url: referral.referralUrl });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setError('Não foi possível compartilhar o link. Tente novamente ou copie o endereço.');
     }
   };
 
   return (
-    <div className="bg-white rounded-lg shadow p-6">
-      <h3 className="text-xl font-semibold mb-4">Programa de Referência</h3>
-      <p className="text-gray-600 mb-4">
+    <div className="referral-panel">
+      <h3>Programa de Referência</h3>
+      <p className="referral-description">
         Convide seus clientes e ganhe recompensas quando eles se cadastrarem!
       </p>
 
       {error && (
-        <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded">
+        <div className="referral-error" role="alert">
           {error}
         </div>
       )}
 
       {loading && !referral ? (
-        <p className="text-gray-500">Carregando seu link...</p>
+        <p className="referral-message" role="status">Carregando seu link...</p>
       ) : !referral ? (
         <button
           type="button"
           onClick={() => void createReferral()}
-          className="bg-blue-600 text-white px-6 py-2 rounded hover:bg-blue-700 transition"
+          className="referral-button referral-button-primary"
         >
           Gerar meu link
         </button>
       ) : (
-        <div className="space-y-4">
-          <div className="bg-gray-50 p-4 rounded border border-gray-200">
-            <p className="text-sm text-gray-600 mb-2">Link de Referência:</p>
-            <code className="text-sm break-all text-gray-800">{referral.referralUrl}</code>
-          </div>
-
-          <div className="flex gap-2">
-            <button
-              onClick={copyToClipboard}
-              className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700 transition"
-            >
-              <Copy size={16} />
-              {copied ? 'Copiado!' : 'Copiar Link'}
-            </button>
-
-            {typeof navigator !== 'undefined' && typeof (navigator as unknown as { share?: unknown }).share === 'function' && (
+        <div className="referral-link-area">
+          <div className="referral-link-box">
+            <div className="referral-link-content">
+              <span className="referral-link-label">Seu link de referência</span>
+              <code>{referral.referralUrl}</code>
+            </div>
+            <div className="referral-actions">
               <button
-                onClick={shareUrl}
-                className="flex items-center gap-2 bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 transition"
+                type="button"
+                onClick={() => void copyToClipboard()}
+                className="referral-button referral-button-primary"
               >
-                <Share2 size={16} />
-                Compartilhar
+                {copied ? <Check size={17} aria-hidden="true" /> : <Copy size={17} aria-hidden="true" />}
+                <span>{copied ? 'Copiado!' : 'Copiar link'}</span>
               </button>
-            )}
+              <button
+                type="button"
+                onClick={() => void shareUrl()}
+                className="referral-button referral-button-secondary"
+                aria-expanded={!navigator.share ? shareOptionsOpen : undefined}
+                aria-controls={!navigator.share ? 'referral-share-options' : undefined}
+              >
+                <Share2 size={17} aria-hidden="true" />
+                <span>Compartilhar</span>
+              </button>
+            </div>
           </div>
-
-          <p className="text-xs text-gray-500">
+          {shareOptionsOpen && (
+            <div className="referral-share-options" id="referral-share-options">
+              <span>Compartilhar link por:</span>
+              <a href={`https://wa.me/?text=${encodeURIComponent(referral.referralUrl)}`} target="_blank" rel="noopener noreferrer">
+                WhatsApp
+              </a>
+              <a href={`mailto:?body=${encodeURIComponent(referral.referralUrl)}`}>E-mail</a>
+            </div>
+          )}
+          <p className="referral-hint">
             Este é seu link permanente. Cada cadastro feito por ele será vinculado à sua conta.
           </p>
+          <span className="referral-sr-only" role="status">{copied ? 'Link copiado.' : ''}</span>
         </div>
       )}
     </div>

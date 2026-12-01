@@ -4,6 +4,7 @@ import { useAuth } from '../../context/useAuth';
 import { useCatalog } from '../../context/useCatalog';
 import { errorMessage } from '../../api';
 import { StoreLinks } from '../../components/StoreLinks';
+import { StoreLogo } from '../../components/StoreLogo';
 import { StoreProfileFields } from '../../components/StoreProfileFields';
 import { ProductForm } from '../../components/ProductForm';
 import { parseStoreProfile, type StoreProfileForm } from '../../utils/storeProfile';
@@ -90,7 +91,7 @@ export function PainelLojista() {
 
       <section className="merchant-card merchant-profile-card">
         <span className="account-label">Perfil comercial</span>
-        {user.storeLogo ? <img className="store-logo" src={user.storeLogo} alt={`Logo de ${user.storeName}`} /> : null}
+        {user.storeName ? <StoreLogo name={user.storeName} logo={user.storeLogo} /> : null}
         <h2>{user.storeName}</h2>
         <div className="account-profile-details">
           <p><strong>Responsável:</strong> {user.name}</p>

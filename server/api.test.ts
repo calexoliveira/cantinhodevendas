@@ -104,6 +104,16 @@ test('accounts and products enforce store ownership', async () => {
     assert.ok(serviceCookie);
     const serviceUserId = z.object({ user: z.object({ id: z.string() }) })
       .parse(await serviceUserResponse.json()).user.id;
+    const socialLinks = ['https://www.youtube.com/@example', 'https://www.instagram.com/example'];
+    await control.query('UPDATE stores SET social_links = $1 WHERE id = $2', [socialLinks, 'demo-store']);
+    process.env.SOCIAL_STORE_ID = 'demo-store';
+    for (const socialCookie of [undefined, serviceCookie]) {
+      const socialResponse = await request('/api/social/engagement', 'GET', undefined, socialCookie);
+      assert.equal(socialResponse.status, 200);
+      assert.deepEqual(await socialResponse.json(), { links: socialLinks });
+    }
+    assert.equal((await request('/api/social/youtube/start', 'GET', undefined, serviceCookie)).status, 404);
+    assert.equal((await request('/api/social/youtube/callback')).status, 404);
     await assert.rejects(
       control.query('INSERT INTO stores (id, owner_id, name) VALUES ($1, $2, $3)', [randomUUID(), serviceUserId, 'Loja inválida']),
       { code: '23514' },

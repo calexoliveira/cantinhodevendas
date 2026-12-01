@@ -1,0 +1,264 @@
+@font-face {
+  font-family: 'Referral Satoshi';
+  src: url('../fonts/Satoshi_Complete/Fonts/WEB/fonts/Satoshi-Variable.woff2') format('woff2');
+  font-weight: 300 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+.referral-panel {
+  color: #241a13;
+  font-family: 'Referral Satoshi', 'Inter', sans-serif;
+  line-height: 1.5;
+}
+
+.referral-panel h3 {
+  color: #241a13;
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.referral-description {
+  max-width: 65ch;
+  margin-top: 0.5rem;
+  color: #62534a;
+  font-size: 1rem;
+  text-wrap: pretty;
+}
+
+.referral-link-area {
+  margin-top: 1.25rem;
+}
+
+.referral-link-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem;
+  border: 1px solid #e8dbcd;
+  border-radius: 10px;
+  background: #faf6f1;
+}
+
+.referral-link-content {
+  display: grid;
+  flex: 1 1 260px;
+  min-width: 0;
+  gap: 0.25rem;
+}
+
+.referral-link-label {
+  color: #62534a;
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.referral-link-content code {
+  color: #241a13;
+  font-family: inherit;
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.referral-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.referral-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  min-height: 44px;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: 0.875rem;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.referral-button-primary {
+  background: #241a13;
+  color: #fff;
+}
+
+.referral-button-primary:hover {
+  background: #49372a;
+}
+
+.referral-button-secondary {
+  border-color: #cbbbaa;
+  background: #fffdfb;
+  color: #241a13;
+}
+
+.referral-button-secondary:hover {
+  background: #f2e7da;
+}
+
+.referral-panel :is(button, a, .referral-table-scroll):focus-visible {
+  outline: 3px solid #a56a24;
+  outline-offset: 3px;
+}
+
+.referral-hint, .referral-message {
+  margin-top: 0.75rem;
+  color: #62534a;
+  font-size: 0.875rem;
+}
+
+.referral-share-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  margin-top: 0.75rem;
+  color: #62534a;
+  font-size: 0.875rem;
+}
+
+.referral-share-options a {
+  color: #543816;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.referral-error {
+  margin-top: 1rem;
+  color: #a0222a;
+  font-size: 0.9375rem;
+}
+
+.referral-stats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-top: 1.25rem;
+  border: 1px solid #e8dbcd;
+  border-radius: 10px;
+  overflow: hidden;
+}
+
+.referral-stat {
+  padding: 1rem;
+  background: #faf6f1;
+}
+
+.referral-stat + .referral-stat {
+  border-left: 1px solid #e8dbcd;
+}
+
+.referral-stat svg {
+  color: #805c37;
+}
+
+.referral-stat-value {
+  margin-top: 0.5rem;
+  font-size: 1.5rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.referral-stat-label {
+  margin-top: 0.25rem;
+  color: #62534a;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+}
+
+.referral-empty {
+  margin-top: 1rem;
+  color: #62534a;
+  font-size: 0.9375rem;
+}
+
+.referral-table-scroll {
+  max-width: 100%;
+  margin-top: 1.25rem;
+  overflow-x: auto;
+}
+
+.referral-table {
+  width: 100%;
+  min-width: 700px;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: 0.875rem;
+}
+
+.referral-table th, .referral-table td {
+  padding: 0.75rem;
+  border-bottom: 1px solid #e8dbcd;
+  vertical-align: top;
+}
+
+.referral-table th {
+  color: #62534a;
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.referral-table td code {
+  font-size: 0.8125rem;
+}
+
+.referral-table-secondary {
+  color: #62534a;
+  overflow-wrap: anywhere;
+}
+
+.referral-status {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.referral-status-completed {
+  color: #316d5c;
+}
+
+.referral-status-declined {
+  color: #a0222a;
+}
+
+.referral-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 650px) {
+  .referral-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .referral-stat:nth-child(3) {
+    border-left: 0;
+  }
+
+  .referral-stat:nth-child(n + 3) {
+    border-top: 1px solid #e8dbcd;
+  }
+}
+
+@media (max-width: 400px) {
+  .referral-actions {
+    width: 100%;
+  }
+
+  .referral-actions .referral-button {
+    flex: 1 1 120px;
+  }
+}

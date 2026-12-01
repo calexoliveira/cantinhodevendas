@@ -2,13 +2,19 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { apiRequest, errorMessage } from '../api';
 import { useAuth } from '../context/useAuth';
 import type { MerchantStore } from '../context/AuthContext';
-import { parseStoreProfile } from '../utils/storeProfile';
+import { parseStoreProfile, type StoreProfileForm } from '../utils/storeProfile';
+import { StoreProfileFields } from './StoreProfileFields';
+import { StoreLogo } from './StoreLogo';
 
 function StoreContacts({ store, onSaved }: { store: MerchantStore; onSaved: (updated: MerchantStore) => void }) {
   const { updateStore } = useAuth();
-  const [website, setWebsite] = useState(store.website ?? '');
-  const [socialLinks, setSocialLinks] = useState(store.socialLinks.join('\n'));
+  const [form, setForm] = useState<StoreProfileForm>({
+    logo: store.logo,
+    website: store.website ?? '',
+    socialLinks: store.socialLinks.join('\n'),
+  });
   const [busy, setBusy] = useState(false);
+  const [logoLoading, setLogoLoading] = useState(false);
   const [error, setError] = useState('');
   const [saved, setSaved] = useState(false);
 
@@ -18,8 +24,12 @@ function StoreContacts({ store, onSaved }: { store: MerchantStore; onSaved: (upd
     setSaved(false);
     setBusy(true);
     try {
-      const profile = parseStoreProfile({ logo: store.logo, website, socialLinks });
-      const updated = await updateStore(store.id, { website: profile.storeWebsite, socialLinks: profile.storeSocialLinks });
+      const profile = parseStoreProfile(form);
+      const updated = await updateStore(store.id, {
+        logo: profile.storeLogo,
+        website: profile.storeWebsite,
+        socialLinks: profile.storeSocialLinks,
+      });
       onSaved(updated);
       setSaved(true);
     } catch (reason) {
@@ -31,18 +41,18 @@ function StoreContacts({ store, onSaved }: { store: MerchantStore; onSaved: (upd
 
   return (
     <form className="store-contacts-form" onSubmit={(event) => void handleSubmit(event)}>
-      <label>Site da loja
-        <input type="url" maxLength={2048} value={website} onChange={(event) => { setWebsite(event.target.value); setSaved(false); }}
-          placeholder="https://www.sualoja.com.br" />
-      </label>
-      <label>Redes sociais
-        <textarea rows={3} value={socialLinks} onChange={(event) => { setSocialLinks(event.target.value); setSaved(false); }}
-          placeholder="Um link completo por linha" />
-        <small>Até 10 links, um por linha.</small>
-      </label>
+      <fieldset disabled={busy}>
+        <StoreProfileFields
+          value={form}
+          onChange={(next) => { setSaved(false); setForm(next); }}
+          onReadingChange={setLogoLoading}
+        />
+      </fieldset>
       {error ? <p role="alert">{error}</p> : null}
-      {saved ? <p role="status">Site e redes sociais salvos.</p> : null}
-      <button type="submit" className="primary-btn" disabled={busy}>{busy ? 'Salvando...' : 'Salvar contatos'}</button>
+      {saved ? <p role="status">Informações da loja salvas.</p> : null}
+      <button type="submit" className="primary-btn" disabled={busy || logoLoading}>
+        {busy ? 'Salvando...' : 'Salvar informações'}
+      </button>
     </form>
   );
 }
@@ -67,6 +77,7 @@ export function MerchantStoresManager() {
       {error ? <p role="alert">{error}</p> : null}
       {loading ? <p>Carregando lojas...</p> : stores.length ? stores.map((store) => (
         <article className="store-card" key={store.id}>
+          <StoreLogo name={store.name} logo={store.logo} />
           <h3>{store.name}</h3>
           <p><strong>Endereço:</strong> {store.address}</p>
           <p><strong>Status:</strong> {store.isApproved ? 'Aprovada' : 'Pendente de aprovação'}</p>
@@ -86,6 +97,7 @@ export function MerchantStoresManager() {
         }
         .merchant-stores-manager .store-card p { margin: 8px 0; }
         .store-contacts-form { display: grid; gap: 12px; margin-top: 16px; }
+        .store-contacts-form fieldset { display: grid; gap: 12px; padding: 0; margin: 0; border: 0; min-width: 0; }
         .store-contacts-form label { display: grid; gap: 6px; font-weight: 600; }
         .store-contacts-form input, .store-contacts-form textarea {
           width: 100%; padding: 10px; border: 1px solid #bbb;

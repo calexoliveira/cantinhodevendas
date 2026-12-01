@@ -150,39 +150,6 @@ const cookieOptions = {
   secure: process.env.NODE_ENV === 'production',
   path: '/api',
 };
-const youtubeOAuthConfig = () => {
-  const clientId = process.env.YOUTUBE_CLIENT_ID;
-  const clientSecret = process.env.YOUTUBE_CLIENT_SECRET;
-  const channelId = process.env.YOUTUBE_CHANNEL_ID;
-  const baseUrl = process.env.APP_BASE_URL;
-  if (!clientId || !clientSecret || !channelId || !baseUrl) return null;
-  if (!clientId.endsWith('.apps.googleusercontent.com')) return null;
-  if (!/^UC[\w-]{20,24}$/.test(channelId)) return null;
-  const parsedBaseUrl = z.string().url().safeParse(baseUrl);
-  if (!parsedBaseUrl.success || !/^https?:\/\//i.test(parsedBaseUrl.data)) return null;
-  return {
-    clientId,
-    clientSecret,
-    channelId,
-    redirectUri: new URL('/api/social/youtube/callback', parsedBaseUrl.data).toString(),
-    profileUrl: new URL('/perfil', parsedBaseUrl.data),
-  };
-};
-
-const oauthCodeVerifier = () => randomBytes(32).toString('base64url');
-const oauthState = () => randomBytes(24).toString('base64url');
-
-async function redirectSocialResult(
-  res: express.Response,
-  status: 'verified' | 'not_subscribed' | 'error' | 'cancelled',
-) {
-  const config = youtubeOAuthConfig();
-  const destination = config?.profileUrl ?? new URL('/perfil', `http://${res.req.headers.host ?? 'localhost:4173'}`);
-  destination.searchParams.set('social', 'youtube');
-  destination.searchParams.set('socialStatus', status);
-  res.redirect(destination.toString());
-}
-
 async function authenticatedUser(req: Request): Promise<UserRow | null> {
   const token: unknown = req.cookies?.cantinhodevendas_session;
   if (typeof token !== 'string' || !/^[a-f0-9]{64}$/.test(token)) return null;
@@ -219,7 +186,9 @@ async function createSession(userId: string, passwordHash: string, res: express.
 
 export const app = express();
 app.disable('x-powered-by');
-app.use(['/api/auth/register', '/api/auth/convert-to-merchant', '/api/stores/profile'], express.json({ limit: '400kb' }));
+app.use('/api/auth/register', express.json({ limit: '400kb' }));
+app.use(['/api/auth/convert-to-merchant', '/api/stores/profile'], express.json({ limit: '512kb' }));
+app.patch('/api/stores/:storeId', express.json({ limit: '512kb' }));
 app.use('/api/products', express.json({ limit: '3mb' }));
 app.use('/api/services/import', express.json({ limit: '4mb' }));
 app.use('/api/services', express.json({ limit: '256kb' }));
@@ -543,188 +512,16 @@ app.get('/api/auth/me', asyncRoute(async (req, res) => {
   res.json({ user: await authenticatedUser(req) });
 }));
 
-app.get('/api/social/engagement', asyncRoute(async (req, res) => {
-  const storeId = process.env.SOCIAL_STORE_ID ?? '87f0f9ec-b065-409d-b9ef-ec3faf53244f';
-  const [user, store] = await Promise.all([
-    authenticatedUser(req),
-    pool.query<{ social_links: string[] }>('SELECT social_links FROM stores WHERE id = $1', [storeId]),
-  ]);
+app.get('/api/social/engagement', asyncRoute(async (_req, res) => {
+  const storeId = process.env.SOCIAL_STORE_ID ?? '3c4ed741-3b7b-45f9-9846-016d8f3df654';
+  const store = await pool.query<{ social_links: string[] }>(
+    'SELECT social_links FROM stores WHERE id = $1', [storeId],
+  );
   if (!store.rowCount) {
     res.status(503).json({ error: 'Loja das redes sociais não encontrada.' });
     return;
   }
-  const verification = user
-    ? await pool.query<{ verified: boolean; last_checked_at: string }>(
-        `SELECT verified, last_checked_at
-         FROM social_follow_verifications
-         WHERE user_id = $1 AND provider = 'youtube'`,
-        [user.id],
-      )
-    : { rows: [] };
-  res.json({
-    links: store.rows[0].social_links,
-    youtube: {
-      verified: verification.rows[0]?.verified ?? false,
-      lastCheckedAt: verification.rows[0]?.last_checked_at ?? null,
-      verificationAvailable: Boolean(youtubeOAuthConfig()),
-    },
-  });
-}));
-
-app.get('/api/social/youtube/start', authLimit, asyncRoute(async (req, res) => {
-  const user = await authenticatedUser(req);
-  if (!user) {
-    await redirectSocialResult(res, 'error');
-    return;
-  }
-  const config = youtubeOAuthConfig();
-  if (!config) {
-    await redirectSocialResult(res, 'error');
-    return;
-  }
-  const state = oauthState();
-  const verifier = oauthCodeVerifier();
-  const challenge = createHash('sha256').update(verifier).digest('base64url');
-  await pool.query("DELETE FROM oauth_states WHERE expires_at <= NOW()");
-  await pool.query(
-    `INSERT INTO oauth_states (state_hash, user_id, provider, code_verifier, redirect_uri, expires_at)
-     VALUES ($1, $2, 'youtube', $3, $4, NOW() + INTERVAL '10 minutes')`,
-    [hashToken(state), user.id, verifier, config.redirectUri],
-  );
-  const authorizationUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-  authorizationUrl.search = new URLSearchParams({
-    client_id: config.clientId,
-    redirect_uri: config.redirectUri,
-    response_type: 'code',
-    scope: 'openid https://www.googleapis.com/auth/youtube.readonly',
-    state,
-    code_challenge: challenge,
-    code_challenge_method: 'S256',
-    prompt: 'consent select_account',
-    access_type: 'online',
-  }).toString();
-  res.redirect(authorizationUrl.toString());
-}));
-
-app.get('/api/social/youtube/callback', authLimit, asyncRoute(async (req, res) => {
-  const parsed = z.object({
-    state: z.string().min(20).max(200),
-    code: z.string().min(1).max(2048).optional(),
-    error: z.string().max(100).optional(),
-  }).safeParse(req.query);
-  if (!parsed.success) {
-    await redirectSocialResult(res, 'error');
-    return;
-  }
-  const stateResult = await pool.query<{
-    user_id: string;
-    code_verifier: string;
-    redirect_uri: string;
-  }>(
-    `DELETE FROM oauth_states
-     WHERE state_hash = $1 AND provider = 'youtube' AND expires_at > NOW()
-     RETURNING user_id, code_verifier, redirect_uri`,
-    [hashToken(parsed.data.state)],
-  );
-  if (!stateResult.rowCount || parsed.data.error || !parsed.data.code) {
-    await redirectSocialResult(res, parsed.data.error === 'access_denied' ? 'cancelled' : 'error');
-    return;
-  }
-  const config = youtubeOAuthConfig();
-  if (!config || stateResult.rows[0].redirect_uri !== config.redirectUri) {
-    await redirectSocialResult(res, 'error');
-    return;
-  }
-
-  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    signal: AbortSignal.timeout(15_000),
-    body: new URLSearchParams({
-      client_id: config.clientId,
-      client_secret: config.clientSecret,
-      code: parsed.data.code,
-      code_verifier: stateResult.rows[0].code_verifier,
-      grant_type: 'authorization_code',
-      redirect_uri: config.redirectUri,
-    }),
-  });
-  if (!tokenResponse.ok) {
-    await redirectSocialResult(res, 'error');
-    return;
-  }
-  const token = z.object({ access_token: z.string().min(1) }).safeParse(await tokenResponse.json());
-  if (!token.success) {
-    await redirectSocialResult(res, 'error');
-    return;
-  }
-  const subscriptionUrl = new URL('https://www.googleapis.com/youtube/v3/subscriptions');
-  subscriptionUrl.search = new URLSearchParams({
-    part: 'id',
-    mine: 'true',
-    forChannelId: config.channelId,
-    maxResults: '1',
-  }).toString();
-  const subscriptionResponse = await fetch(subscriptionUrl, {
-    headers: { Authorization: `Bearer ${token.data.access_token}` },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!subscriptionResponse.ok) {
-    await redirectSocialResult(res, 'error');
-    return;
-  }
-  const subscription = z.object({ items: z.array(z.unknown()) }).safeParse(await subscriptionResponse.json());
-  if (!subscription.success) {
-    await redirectSocialResult(res, 'error');
-    return;
-  }
-  const profileResponse = await fetch('https://openidconnect.googleapis.com/v1/userinfo', {
-    headers: { Authorization: `Bearer ${token.data.access_token}` },
-    signal: AbortSignal.timeout(15_000),
-  });
-  if (!profileResponse.ok) {
-    await redirectSocialResult(res, 'error');
-    return;
-  }
-  const profile = z.object({ sub: z.string().min(1).max(255) }).safeParse(await profileResponse.json());
-  if (!profile.success) {
-    await redirectSocialResult(res, 'error');
-    return;
-  }
-  const verified = subscription.data.items.length > 0;
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
-    const linkedAccount = await client.query(
-      `INSERT INTO social_accounts (user_id, provider, provider_user_id)
-       VALUES ($1, 'youtube', $2)
-       ON CONFLICT (user_id, provider) DO UPDATE
-         SET provider_user_id = EXCLUDED.provider_user_id, updated_at = NOW()
-       RETURNING user_id`,
-      [stateResult.rows[0].user_id, profile.data.sub],
-    );
-    if (!linkedAccount.rowCount) throw new Error('Não foi possível vincular a conta do YouTube.');
-    await client.query(
-      `INSERT INTO social_follow_verifications (user_id, provider, verified, verified_at, last_checked_at)
-       VALUES ($1, 'youtube', $2, CASE WHEN $2 THEN NOW() ELSE NULL END, NOW())
-       ON CONFLICT (user_id, provider) DO UPDATE
-         SET verified = EXCLUDED.verified,
-             verified_at = CASE WHEN EXCLUDED.verified THEN NOW() ELSE NULL END,
-             last_checked_at = NOW()`,
-      [stateResult.rows[0].user_id, verified],
-    );
-    await client.query('COMMIT');
-  } catch (error) {
-    await client.query('ROLLBACK');
-    if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
-      await redirectSocialResult(res, 'error');
-      return;
-    }
-    throw error;
-  } finally {
-    client.release();
-  }
-  await redirectSocialResult(res, verified ? 'verified' : 'not_subscribed');
+  res.json({ links: store.rows[0].social_links });
 }));
 
 app.post('/api/auth/register', authLimit, asyncRoute(async (req, res) => {
