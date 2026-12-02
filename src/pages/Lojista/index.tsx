@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/useAuth';
 import { useCatalog } from '../../context/useCatalog';
@@ -54,18 +54,28 @@ function StoreProfileEditor({ user }: { user: AuthUser }) {
 }
 
 export function PainelLojista() {
-  const { user } = useAuth();
+  const { user, refreshUser } = useAuth();
   const { products: catalogProducts, addProduct, removeProduct } = useCatalog();
   const products = catalogProducts.filter((product) => product.storeId === user?.storeId);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    refreshUser().catch((reason: unknown) => {
+      if (active) setError(errorMessage(reason));
+    });
+    return () => { active = false; };
+  }, [refreshUser]);
 
   if (!user) {
     return <Navigate to="/login" replace />;
   }
 
-  if (user.accountType !== 'merchant') {
+  if (user.accountType !== 'merchant' && !user.storeId) {
     return <Navigate to="/conta" replace />;
   }
+  const productLimit = user.storeProductLimit ?? 10;
+  const productLimitReached = products.length >= productLimit;
 
   const handleRemove = async (productId: number) => {
     setError('');
@@ -117,7 +127,12 @@ export function PainelLojista() {
         <section className="admin-form-card">
           <h2>Cadastrar produto da loja</h2>
           {user.storeApproved
-            ? <ProductForm isAdmin={false} onSubmit={addProduct} />
+            ? productLimitReached
+              ? <p>Limite de {productLimit} produtos atingido. Solicite ao administrador o aumento do limite da loja.</p>
+              : <>
+                  <p>{products.length} de {productLimit} produtos cadastrados.</p>
+                  <ProductForm isAdmin={false} onSubmit={addProduct} />
+                </>
             : <p>A publicação de produtos ficará disponível após a aprovação da loja.</p>}
         </section>
 

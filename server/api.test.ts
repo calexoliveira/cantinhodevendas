@@ -50,6 +50,7 @@ test('accounts and products enforce store ownership', async () => {
     await control.query(await readFile(new URL('./migrations/008_service_approval.sql', import.meta.url), 'utf8'));
     await control.query(await readFile(new URL('./migrations/015_testimonials.sql', import.meta.url), 'utf8'));
     await control.query(await readFile(new URL('./migrations/016_store_authorization.sql', import.meta.url), 'utf8'));
+    await control.query(await readFile(new URL('./migrations/017_store_product_limits.sql', import.meta.url), 'utf8'));
     const { app } = await import('./app');
     testPool = (await import('./db')).pool;
     server = app.listen(0, '127.0.0.1');
@@ -212,12 +213,14 @@ test('accounts and products enforce store ownership', async () => {
     assert.equal(converted.status, 200);
     const { user } = z.object({
       user: z.object({
-        id: z.string(), storeId: z.string(), storeApproved: z.boolean(), isAdmin: z.boolean(), storeLogo: z.string(),
+        id: z.string(), storeId: z.string(), storeApproved: z.boolean(), storeProductLimit: z.number(),
+        isAdmin: z.boolean(), storeLogo: z.string(),
         storeWebsite: z.string(), storeSocialLinks: z.array(z.string()),
       }),
     }).parse(await converted.json());
     assert.ok(user.storeId);
     assert.equal(user.storeApproved, true);
+    assert.equal(user.storeProductLimit, 10);
     assert.equal(user.isAdmin, false);
     await control.query('UPDATE stores SET is_approved = false WHERE id = $1', [user.storeId]);
     assert.equal((await request('/api/admin/stores/pending')).status, 401);
@@ -372,8 +375,47 @@ test('accounts and products enforce store ownership', async () => {
     assert.equal(saved.packageLengthCm, product.packageLengthCm);
     assert.equal(saved.packageWidthCm, product.packageWidthCm);
     assert.equal(saved.packageHeightCm, product.packageHeightCm);
+    await control.query(
+      `INSERT INTO products (store_id, name, category, price, image, description, created_at)
+       SELECT $1, 'Produto de teste ' || i, 'Roupas', 10, 'https://example.invalid/item.png', 'Exemplo', TIMESTAMPTZ 'epoch'
+       FROM generate_series(1, 8) AS i`,
+      [user.storeId],
+    );
+    const simultaneousProducts = await Promise.all([
+      request('/api/products', 'POST', { ...product, name: 'Produto concorrente A' }, cookie),
+      request('/api/products', 'POST', { ...product, name: 'Produto concorrente B' }, cookie),
+    ]);
+    assert.deepEqual(simultaneousProducts.map((response) => response.status).sort(), [201, 409]);
+    const fullStore = await request('/api/products', 'POST', { ...product, name: 'Produto acima do limite' }, cookie);
+    assert.equal(fullStore.status, 409);
+    assert.deepEqual(await fullStore.json(), { error: 'Limite de 10 produtos atingido para esta loja.' });
+    await assert.rejects(
+      control.query(
+        `INSERT INTO products (store_id, name, category, price, image, description)
+         VALUES ($1, 'Produto direto acima do limite', 'Roupas', 10, 'https://example.invalid/item.png', 'Exemplo')`,
+        [user.storeId],
+      ),
+      { code: '23514', constraint: 'products_store_product_limit_check' },
+    );
+    assert.equal((await request('/api/admin/stores/product-limits', 'GET', undefined, cookie)).status, 403);
     assert.equal((await request(`/api/products/${saved.id}`, 'PUT', { ...product, name: 'Alteração por lojista' }, cookie)).status, 403);
     await control.query('UPDATE users SET is_admin = true WHERE id = $1', [user.id]);
+    const limits = z.array(z.object({
+      id: z.string(), productLimit: z.number(), productCount: z.number(),
+    }).passthrough()).parse(await (await request('/api/admin/stores/product-limits', 'GET', undefined, cookie)).json());
+    const storeLimit = limits.find((item) => item.id === user.storeId);
+    assert.equal(storeLimit?.productLimit, 10);
+    assert.equal(storeLimit?.productCount, 10);
+    const raisedLimit = await request(`/api/admin/stores/${user.storeId}/product-limit`, 'PATCH', { productLimit: 11 }, cookie);
+    assert.equal(raisedLimit.status, 200);
+    assert.deepEqual(await raisedLimit.json(), { id: user.storeId, productLimit: 11 });
+    const anotherProductAtRaisedLimit = await request('/api/products', 'POST', {
+      ...product, name: 'Produto no limite ampliado', storeId: user.storeId,
+    }, cookie);
+    assert.equal(anotherProductAtRaisedLimit.status, 201);
+    assert.equal((await request(`/api/admin/stores/${user.storeId}/product-limit`, 'PATCH', { productLimit: 10 }, cookie)).status, 409);
+    const raisedProductId = z.object({ id: z.number() }).parse(await anotherProductAtRaisedLimit.json()).id;
+    assert.equal((await request(`/api/products/${raisedProductId}`, 'DELETE', undefined, cookie)).status, 204);
     const productEdit = {
       ...product, image: undefined, name: 'Produto editado', price: 30, discountPercent: 10,
       storeId: user.storeId, rating: 4.7, reviews: 7,
@@ -399,7 +441,7 @@ test('accounts and products enforce store ownership', async () => {
     assert.equal(uploadedImage.headers.get('content-type'), 'image/png');
     assert.deepEqual(Buffer.from(await uploadedImage.arrayBuffer()), Buffer.from(product.image.split(',')[1], 'base64'));
     const listing = z.array(z.object({ id: z.number(), isBazaar: z.boolean() })).parse(await (await request('/api/products')).json());
-    assert.equal(listing[0].id, saved.id);
+    assert.ok(listing.some((item) => item.id === saved.id));
     assert.equal(listing.find((item) => item.id === 1)?.isBazaar, true);
     const refurbished = await request('/api/products', 'POST', {
       ...product, condition: 'recondicionado', gtin: undefined, discountPercent: undefined,

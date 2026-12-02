@@ -22,7 +22,9 @@ test('account editing and deletion are scoped to the authenticated user', async 
   try {
     await control.query(`SET search_path TO "${schema}"`);
     const directory = new URL('./migrations/', import.meta.url);
-    const migrations = (await readdir(directory)).filter((file) => /^\d+_.+\.sql$/.test(file) && file !== '016_store_authorization.sql').sort();
+    const migrations = (await readdir(directory)).filter((file) =>
+      /^\d+_.+\.sql$/.test(file) && !['016_store_authorization.sql', '017_store_product_limits.sql'].includes(file),
+    ).sort();
     for (const migration of migrations) await control.query(await readFile(new URL(migration, directory), 'utf8'));
 
     const userId = randomUUID();
@@ -55,7 +57,14 @@ test('account editing and deletion are scoped to the authenticated user', async 
          'Tecnologia', 'Exemplo', '11999999999', 'Cidade')`, [randomUUID(), ownerId, document],
       );
     }
+    await control.query("UPDATE users SET account_type = 'customer' WHERE id = $1", [userId]);
     await control.query(await readFile(new URL('016_store_authorization.sql', directory), 'utf8'));
+    await control.query(await readFile(new URL('017_store_product_limits.sql', directory), 'utf8'));
+    assert.equal((await control.query('SELECT account_type FROM users WHERE id = $1', [userId])).rows[0].account_type, 'merchant');
+    assert.deepEqual(
+      (await control.query('SELECT product_limit FROM stores ORDER BY id')).rows.map((row) => row.product_limit),
+      [10, 10, 10],
+    );
     assert.equal((await control.query('SELECT id FROM stores WHERE owner_id = $1', [userId])).rowCount, 2);
     await assert.rejects(
       control.query('INSERT INTO stores (id, owner_id, name) VALUES ($1, $2, $3)', [randomUUID(), userId, 'Terceira loja']),
@@ -84,6 +93,10 @@ test('account editing and deletion are scoped to the authenticated user', async 
 
     const cookie = await login('conta@example.invalid', 'senha-atual');
     const otherSession = await login('conta@example.invalid', 'senha-atual');
+    const refreshedUser = z.object({ user: z.object({
+      accountType: z.string(), storeApproved: z.boolean(), storeProductLimit: z.number(),
+    }) }).parse(await (await request('/api/auth/me', 'GET', undefined, cookie)).json()).user;
+    assert.deepEqual(refreshedUser, { accountType: 'merchant', storeApproved: true, storeProductLimit: 10 });
     const update = {
       name: 'Novo nome', phone: '11977777777',
       address: 'Novo endereço', currentPassword: 'senha-atual', newPassword: 'nova-senha',

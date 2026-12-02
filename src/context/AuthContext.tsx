@@ -17,6 +17,7 @@ export type AuthUser = {
   phone?: string | null;
   storeId?: string | null;
   storeApproved?: boolean | null;
+  storeProductLimit?: number | null;
   storeName?: string | null;
   businessAddress?: string | null;
   storeLogo?: string | null;

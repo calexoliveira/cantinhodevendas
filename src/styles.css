@@ -2466,6 +2466,33 @@ a {
   color: var(--muted);
 }
 
+.store-product-limit-form {
+  display: grid;
+  grid-template-columns: minmax(110px, 160px) auto;
+  align-items: end;
+  gap: 8px;
+}
+
+.store-product-limit-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 0.875rem;
+}
+
+.store-product-limit-form input {
+  width: 100%;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  color: var(--ink);
+}
+
+.store-product-limit-form > small {
+  grid-column: 1 / -1;
+}
+
 .checkout-item {
   display: flex;
   justify-content: space-between;

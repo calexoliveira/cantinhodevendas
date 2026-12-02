@@ -35,6 +35,7 @@ type UserRow = {
   address: string | null;
   storeId: string | null;
   storeName: string | null;
+  storeProductLimit: number | null;
   businessAddress: string | null;
   storeLogo: string | null;
   storeWebsite: string | null;
@@ -45,6 +46,7 @@ const userQuery = `SELECT u.id, u.name, u.email, u.account_type AS "accountType"
   u.is_admin AS "isAdmin", u.can_create_store AS "canCreateStore", u.document_number AS "documentNumber",
   u.document_type AS "documentType", u.phone, u.address, s.id AS "storeId",
   s.is_approved AS "storeApproved",
+  s.product_limit AS "storeProductLimit",
   s.name AS "storeName", s.address AS "businessAddress", s.logo AS "storeLogo",
   s.website AS "storeWebsite", s.social_links AS "storeSocialLinks"
   FROM users u LEFT JOIN stores s ON s.owner_id = u.id`;
@@ -901,6 +903,80 @@ app.get('/api/admin/stores/pending', asyncRoute(async (req, res) => {
   res.json(result.rows);
 }));
 
+app.get('/api/admin/stores/product-limits', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  if (!user.isAdmin) {
+    res.status(403).json({ error: 'Apenas administradores podem alterar limites de produtos.' });
+    return;
+  }
+  const result = await pool.query(
+    `SELECT s.id, s.name, s.is_approved AS "isApproved", s.product_limit AS "productLimit",
+            u.name AS "ownerName", u.email AS "ownerEmail", COUNT(p.id)::int AS "productCount"
+     FROM stores s
+     LEFT JOIN users u ON u.id = s.owner_id
+     LEFT JOIN products p ON p.store_id = s.id
+     GROUP BY s.id, u.name, u.email
+     ORDER BY s.name, s.id`,
+  );
+  res.json(result.rows);
+}));
+
+app.patch('/api/admin/stores/:id/product-limit', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  if (!user.isAdmin) {
+    res.status(403).json({ error: 'Apenas administradores podem alterar limites de produtos.' });
+    return;
+  }
+  const id = z.string().min(1).max(254).safeParse(req.params.id);
+  const parsed = z.object({
+    productLimit: z.number().int().min(10).max(2147483647),
+  }).strict().safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(400).json({ error: 'Loja ou limite de produtos inválido.' });
+    return;
+  }
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const store = await client.query<{ id: string }>(
+      'SELECT id FROM stores WHERE id = $1 FOR UPDATE', [id.data],
+    );
+    if (!store.rowCount) {
+      await client.query('ROLLBACK');
+      res.status(404).json({ error: 'Loja não encontrada.' });
+      return;
+    }
+    const count = await client.query<{ product_count: number }>(
+      'SELECT COUNT(*)::int AS product_count FROM products WHERE store_id = $1', [id.data],
+    );
+    if (parsed.data.productLimit < count.rows[0].product_count) {
+      await client.query('ROLLBACK');
+      res.status(409).json({ error: 'O limite não pode ser menor que a quantidade atual de produtos.' });
+      return;
+    }
+    const updated = await client.query(
+      'UPDATE stores SET product_limit = $1 WHERE id = $2 RETURNING id, product_limit AS "productLimit"',
+      [parsed.data.productLimit, id.data],
+    );
+    await client.query('COMMIT');
+    res.json(updated.rows[0]);
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+}));
+
 app.patch('/api/admin/stores/:id/approval', asyncRoute(async (req, res) => {
   const user = await authenticatedUser(req);
   if (!user) {
@@ -1175,11 +1251,11 @@ app.post('/api/products', asyncRoute(async (req, res) => {
     res.status(401).json({ error: 'Faça login para continuar.' });
     return;
   }
-  if (!user.isAdmin && user.accountType !== 'merchant') {
+  if (!user.isAdmin && !user.storeId) {
     res.status(403).json({ error: 'Apenas lojistas podem cadastrar produtos.' });
     return;
   }
-  if (!user.isAdmin && (!user.storeId || !user.storeApproved)) {
+  if (!user.isAdmin && !user.storeApproved) {
     res.status(403).json({ error: 'A loja precisa ser aprovada antes de cadastrar produtos.' });
     return;
   }
@@ -1194,43 +1270,72 @@ app.post('/api/products', asyncRoute(async (req, res) => {
     res.status(403).json({ error: 'Conta sem loja vinculada.' });
     return;
   }
-  if (storeId) {
-    const store = await pool.query<{ is_approved: boolean }>(
-      'SELECT is_approved FROM stores WHERE id = $1', [storeId],
-    );
-    if (!store.rowCount) {
-      res.status(400).json({ error: 'Loja não encontrada.' });
-      return;
-    }
-    if (!store.rows[0].is_approved) {
-      res.status(403).json({ error: 'A loja precisa ser aprovada antes de cadastrar produtos.' });
-      return;
-    }
-  }
   const uploaded = data.image.startsWith('data:image/');
   const imageData = uploaded ? Buffer.from(data.image.slice(data.image.indexOf(',') + 1), 'base64') : null;
   const imageType = uploaded ? data.image.slice(5, data.image.indexOf(';')) : null;
   const discount = data.discountPercent ?? 0;
   const salePrice = discount > 0 ? discountedPrice(data.price, discount) : data.price;
   const originalPrice = discount > 0 ? data.price : data.originalPrice ?? null;
-  const result = await pool.query<{ id: number }>(
-    `INSERT INTO products
-     (store_id, name, category, price, original_price, rating, reviews, image, badge, featured, condition,
-      description, stock, sku, brand, warranty_months, delivery_days, free_shipping,
-      model, color, size, gtin, weight_kg, package_length_cm, package_width_cm, package_height_cm,
-      discount_percent, image_data, image_type)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-             $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
-     RETURNING id`,
-    [storeId, data.name, data.category, salePrice, originalPrice,
-      user.isAdmin ? data.rating : 0, user.isAdmin ? data.reviews : 0,
-      uploaded ? 'uploaded' : data.image, data.badge ?? null, data.featured ?? false, data.condition ?? null, data.description,
-      data.stock, data.sku ?? null, data.brand ?? null, data.warrantyMonths, data.deliveryDays, data.freeShipping ?? false,
-      data.model ?? null, data.color ?? null, data.size ?? null, data.gtin ?? null, data.weightKg ?? null,
-      data.packageLengthCm ?? null, data.packageWidthCm ?? null, data.packageHeightCm ?? null,
-      data.discountPercent ?? null, imageData, imageType],
-  );
-  const product = await pool.query(`${productQuery} WHERE p.id = $1`, [result.rows[0].id]);
+  const client = storeId ? await pool.connect() : null;
+  let productId: number;
+  try {
+    if (client) {
+      await client.query('BEGIN');
+      const store = await client.query<{ is_approved: boolean; product_limit: number }>(
+        'SELECT is_approved, product_limit FROM stores WHERE id = $1 FOR UPDATE', [storeId],
+      );
+      if (!store.rowCount) {
+        await client.query('ROLLBACK');
+        res.status(400).json({ error: 'Loja não encontrada.' });
+        return;
+      }
+      if (!store.rows[0].is_approved) {
+        await client.query('ROLLBACK');
+        res.status(403).json({ error: 'A loja precisa ser aprovada antes de cadastrar produtos.' });
+        return;
+      }
+      const count = await client.query<{ product_count: number }>(
+        'SELECT COUNT(*)::int AS product_count FROM products WHERE store_id = $1', [storeId],
+      );
+      if (count.rows[0].product_count >= store.rows[0].product_limit) {
+        await client.query('ROLLBACK');
+        res.status(409).json({ error: `Limite de ${store.rows[0].product_limit} produtos atingido para esta loja.` });
+        return;
+      }
+    }
+
+    const database = client ?? pool;
+    const result = await database.query<{ id: number }>(
+      `INSERT INTO products
+       (store_id, name, category, price, original_price, rating, reviews, image, badge, featured, condition,
+        description, stock, sku, brand, warranty_months, delivery_days, free_shipping,
+        model, color, size, gtin, weight_kg, package_length_cm, package_width_cm, package_height_cm,
+        discount_percent, image_data, image_type)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
+               $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
+       RETURNING id`,
+      [storeId, data.name, data.category, salePrice, originalPrice,
+        user.isAdmin ? data.rating : 0, user.isAdmin ? data.reviews : 0,
+        uploaded ? 'uploaded' : data.image, data.badge ?? null, data.featured ?? false, data.condition ?? null, data.description,
+        data.stock, data.sku ?? null, data.brand ?? null, data.warrantyMonths, data.deliveryDays, data.freeShipping ?? false,
+        data.model ?? null, data.color ?? null, data.size ?? null, data.gtin ?? null, data.weightKg ?? null,
+        data.packageLengthCm ?? null, data.packageWidthCm ?? null, data.packageHeightCm ?? null,
+        data.discountPercent ?? null, imageData, imageType],
+    );
+    if (client) await client.query('COMMIT');
+    productId = result.rows[0].id;
+  } catch (error) {
+    if (client) await client.query('ROLLBACK');
+    if (typeof error === 'object' && error !== null && 'constraint' in error
+        && error.constraint === 'products_store_product_limit_check') {
+      res.status(409).json({ error: 'Limite de produtos atingido para esta loja.' });
+      return;
+    }
+    throw error;
+  } finally {
+    client?.release();
+  }
+  const product = await pool.query(`${productQuery} WHERE p.id = $1`, [productId]);
   res.status(201).json(product.rows[0]);
 }));
 
@@ -1527,6 +1632,11 @@ app.get('/api/referrals/:referralCode/status', asyncRoute(async (req, res) => {
 
 app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
   void next;
+  if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23514'
+      && 'constraint' in error && error.constraint === 'products_store_product_limit_check') {
+    res.status(409).json({ error: 'Limite de produtos atingido para esta loja.' });
+    return;
+  }
   if (typeof error === 'object' && error !== null && 'code' in error && error.code === '23505') {
     const constraint = 'constraint' in error ? error.constraint : undefined;
     if (constraint === 'services_document_number_uidx') {

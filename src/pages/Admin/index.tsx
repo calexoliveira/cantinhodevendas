@@ -8,6 +8,7 @@ import { demoStore } from '../../data/stores';
 import { ServiceAdmin } from './ServiceAdmin';
 import { ServiceApprovals } from './ServiceApprovals';
 import { StoreApprovals } from './StoreApprovals';
+import { StoreProductLimits } from './StoreProductLimits';
 import { UserAdmin } from './UserAdmin';
 import type { Product } from '../../data/products';
 
@@ -50,6 +51,7 @@ export function Admin() {
       </header>
       {error ? <p className="auth-error" role="alert">{error}</p> : null}
       <StoreApprovals />
+      <StoreProductLimits />
       <ServiceApprovals />
       <UserAdmin />
 
