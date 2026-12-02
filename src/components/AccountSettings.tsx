@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { errorMessage } from '../api';
 import type { AuthUser } from '../context/AuthContext';
 import { useAuth } from '../context/useAuth';
@@ -67,6 +68,9 @@ export function AccountSettings({ user }: { user: AuthUser }) {
           <button type="button" className="btn btn-logout" onClick={() => { setError(''); setMessage(''); setDeleting(true); }}>
             Excluir conta
           </button>
+          {user.accountType === 'merchant' ? (
+            <Link to="/lojista/painel" className="primary-btn">Acessar painel do lojista</Link>
+          ) : null}
         </div>
       ) : null}
       {editing ? (
