@@ -2,14 +2,11 @@ import { useEffect, useState } from 'react';
 import { CheckCircle, Clock, XCircle } from 'lucide-react';
 
 interface ReferredUser {
-  id: string | null;
   name: string | null;
-  email: string | null;
 }
 
 interface Referral {
   id: string;
-  referralCode: string;
   status: string;
   referredUser: ReferredUser | null;
   createdAt: string;
@@ -104,8 +101,7 @@ export function ReferralList({ refreshTrigger }: ReferralListProps) {
           <table className="referral-table">
             <thead>
               <tr>
-                <th scope="col">Código</th>
-                <th scope="col">Usuário Referido</th>
+                <th scope="col">Nome</th>
                 <th scope="col">Status</th>
                 <th scope="col">Data de Criação</th>
                 <th scope="col">Data de Registro</th>
@@ -115,17 +111,7 @@ export function ReferralList({ refreshTrigger }: ReferralListProps) {
               {referrals.map((referral) => (
                 <tr key={referral.id}>
                   <td>
-                    <code>{referral.referralCode}</code>
-                  </td>
-                  <td>
-                    {referral.referredUser ? (
-                      <div>
-                        <p>{referral.referredUser.name}</p>
-                        <p className="referral-table-secondary">{referral.referredUser.email}</p>
-                      </div>
-                    ) : (
-                      <span>–</span>
-                    )}
+                    {referral.referredUser?.name ?? '–'}
                   </td>
                   <td>
                     <div className="referral-status">
