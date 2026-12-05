@@ -156,7 +156,7 @@ export function ProductForm({ isAdmin, initialProduct, onSubmit, onCancel }: {
           <label>Condição
             <select value={condition} onChange={(event) => {
               const value = event.target.value;
-              if (value === 'novo' || value === 'usado' || value === 'recondicionado') setCondition(value);
+              if (value === 'novo' || value === 'seminovo' || value === 'usado' || value === 'recondicionado') setCondition(value);
             }}>
               <option value="novo">Novo</option>
               <option value="seminovo">Seminovo</option>

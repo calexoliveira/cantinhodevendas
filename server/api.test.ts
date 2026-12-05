@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -51,6 +52,8 @@ test('accounts and products enforce store ownership', async () => {
     await control.query(await readFile(new URL('./migrations/015_testimonials.sql', import.meta.url), 'utf8'));
     await control.query(await readFile(new URL('./migrations/016_store_authorization.sql', import.meta.url), 'utf8'));
     await control.query(await readFile(new URL('./migrations/017_store_product_limits.sql', import.meta.url), 'utf8'));
+    await control.query(await readFile(new URL('./migrations/018_service_authorization.sql', import.meta.url), 'utf8'));
+    await control.query(await readFile(new URL('./migrations/019_sponsors.sql', import.meta.url), 'utf8'));
     const { app } = await import('./app');
     testPool = (await import('./db')).pool;
     server = app.listen(0, '127.0.0.1');
@@ -127,8 +130,13 @@ test('accounts and products enforce store ownership', async () => {
       socialLinks: [' https://social.example.invalid/um ', 'https://social.example.invalid/dois'],
     };
     assert.equal((await request('/api/services', 'POST', service)).status, 401);
+    assert.equal((await request('/api/services', 'POST', service, serviceCookie)).status, 403);
+    assert.equal((await request('/api/services/import', 'POST', {
+      services: [{ legacyId: 'legacy-test-1', service }],
+    }, serviceCookie)).status, 403);
     assert.equal((await request('/api/admin/services/pending')).status, 401);
     assert.equal((await request('/api/admin/services/pending', 'GET', undefined, serviceCookie)).status, 403);
+    await control.query('UPDATE users SET can_create_service = true WHERE id = $1', [serviceUserId]);
     assert.equal((await request('/api/services', 'POST', { ...service, documentNumber: '123' }, serviceCookie)).status, 400);
     assert.equal((await request('/api/services', 'POST', { ...service, providerType: 'company' }, serviceCookie)).status, 400);
     assert.equal((await request('/api/services', 'POST', { ...service, startingPrice: -1 }, serviceCookie)).status, 400);
@@ -238,10 +246,43 @@ test('accounts and products enforce store ownership', async () => {
       .parse(await (await request('/api/stores')).json());
     assert.equal(hiddenPendingStore.some((store) => store.id === user.storeId), false);
     await control.query('UPDATE users SET is_admin = true WHERE id = $1', [user.id]);
+    const sponsorInput = { name: 'Marca teste', logoUrl: 'https://example.invalid/logo.png', websiteUrl: null };
+    assert.deepEqual(await (await request('/api/sponsors')).json(), []);
+    assert.equal((await request('/api/admin/sponsors', 'POST', sponsorInput)).status, 401);
+    assert.equal((await request('/api/admin/sponsors', 'POST', sponsorInput, serviceCookie)).status, 403);
+    assert.equal((await request('/api/admin/sponsors', 'POST', { ...sponsorInput, logoUrl: 'javascript:alert(1)' }, cookie)).status, 400);
+    assert.equal((await request('/api/admin/sponsors', 'POST', { ...sponsorInput, websiteUrl: 'javascript:alert(1)' }, cookie)).status, 400);
+    const createdSponsorResponse = await request('/api/admin/sponsors', 'POST', sponsorInput, cookie);
+    assert.equal(createdSponsorResponse.status, 201);
+    const sponsor = z.object({ id: z.string().uuid(), name: z.string(), logoUrl: z.string(), websiteUrl: z.string().nullable() })
+      .parse(await createdSponsorResponse.json());
+    assert.deepEqual(await (await request('/api/sponsors')).json(), [sponsor]);
+    const sponsorPath = `/api/admin/sponsors/${sponsor.id}`;
+    assert.equal((await request(sponsorPath, 'PUT', sponsorInput, serviceCookie)).status, 403);
+    const changedSponsor = { ...sponsorInput, name: 'Marca atualizada', websiteUrl: 'https://example.invalid' };
+    assert.equal((await request(sponsorPath, 'PUT', changedSponsor, cookie)).status, 200);
+    assert.deepEqual(await (await request('/api/sponsors')).json(), [{ id: sponsor.id, ...changedSponsor }]);
+    assert.equal((await request(sponsorPath, 'DELETE', undefined, serviceCookie)).status, 403);
+    assert.equal((await request(sponsorPath, 'DELETE', undefined, cookie)).status, 204);
+    assert.equal((await request(sponsorPath, 'DELETE', undefined, cookie)).status, 404);
+    assert.deepEqual(await (await request('/api/sponsors')).json(), []);
     const pendingServices = z.array(z.object({ id: z.string(), ownerEmail: z.string() }))
       .parse(await (await request('/api/admin/services/pending', 'GET', undefined, cookie)).json());
     assert.equal(pendingServices.length, 2);
     assert.ok(pendingServices.every((entry) => entry.ownerEmail === serviceUser.email));
+    const serviceAuthorizationPath = `/api/admin/users/${serviceUserId}/service-authorization`;
+    assert.equal((await request(serviceAuthorizationPath, 'PATCH', { authorized: true })).status, 401);
+    assert.equal((await request(serviceAuthorizationPath, 'PATCH', { authorized: true }, serviceCookie)).status, 403);
+    const revokedServiceAuthorization = await request(serviceAuthorizationPath, 'PATCH', { authorized: false }, cookie);
+    assert.equal(revokedServiceAuthorization.status, 200);
+    assert.equal(z.object({ canCreateService: z.boolean() }).parse(await revokedServiceAuthorization.json()).canCreateService, false);
+    assert.equal((await request('/api/services', 'POST', service, serviceCookie)).status, 403);
+    const grantedServiceAuthorization = await request(serviceAuthorizationPath, 'PATCH', { authorized: true }, cookie);
+    assert.equal(grantedServiceAuthorization.status, 200);
+    assert.equal(z.object({ canCreateService: z.boolean() }).parse(await grantedServiceAuthorization.json()).canCreateService, true);
+    const serviceAuthorizationSession = z.object({ user: z.object({ canCreateService: z.boolean() }) })
+      .parse(await (await request('/api/auth/me', 'GET', undefined, serviceCookie)).json());
+    assert.equal(serviceAuthorizationSession.user.canCreateService, true);
     assert.equal((await request(`/api/admin/services/${publicService.id}/approval`, 'PATCH', undefined, cookie)).status, 200);
     assert.equal((await request(`/api/admin/services/${companyService.id}/approval`, 'PATCH', undefined, cookie)).status, 200);
     assert.equal((await request(`/api/admin/services/${publicService.id}/approval`, 'PATCH', undefined, cookie)).status, 409);
@@ -435,6 +476,11 @@ test('accounts and products enforce store ownership', async () => {
     assert.equal(editedProduct.rating, productEdit.rating);
     assert.equal(editedProduct.reviews, productEdit.reviews);
     assert.equal(editedProduct.image, saved.image);
+    const changedCondition = await request(`/api/products/${saved.id}`, 'PUT', {
+      ...productEdit, condition: 'usado', gtin: undefined,
+    }, cookie);
+    assert.equal(changedCondition.status, 200);
+    assert.equal(z.object({ isBazaar: z.boolean() }).parse(await changedCondition.json()).isBazaar, false);
     await control.query('UPDATE users SET is_admin = false WHERE id = $1', [user.id]);
     const uploadedImage = await request(saved.image);
     assert.equal(uploadedImage.status, 200);
@@ -457,11 +503,19 @@ test('accounts and products enforce store ownership', async () => {
     assert.equal(refurbishedProduct.price, 25);
     assert.equal(refurbishedProduct.image, 'https://example.invalid/product.png');
     assert.equal((await request(`/api/products/${refurbishedProduct.id}`, 'DELETE', undefined, cookie)).status, 204);
+    const semiNew = await request('/api/products', 'POST', {
+      ...product, condition: 'seminovo', gtin: undefined, image: 'https://example.invalid/product.png',
+    }, cookie);
+    assert.equal(semiNew.status, 201);
+    const semiNewProduct = z.object({ id: z.number(), isBazaar: z.boolean() }).parse(await semiNew.json());
+    assert.equal(semiNewProduct.isBazaar, false);
+    assert.equal((await request(`/api/products/${semiNewProduct.id}`, 'DELETE', undefined, cookie)).status, 204);
     const maximumImage = await request('/api/products', 'POST', {
       ...product, condition: 'usado', gtin: undefined, image: `data:image/png;base64,${largeImage.toString('base64')}`,
     }, cookie);
     assert.equal(maximumImage.status, 201);
-    const maximumImageProduct = z.object({ id: z.number(), image: z.string() }).parse(await maximumImage.json());
+    const maximumImageProduct = z.object({ id: z.number(), image: z.string(), isBazaar: z.boolean() }).parse(await maximumImage.json());
+    assert.equal(maximumImageProduct.isBazaar, true);
     const maximumImageResponse = await request(maximumImageProduct.image);
     assert.deepEqual(Buffer.from(await maximumImageResponse.arrayBuffer()), largeImage);
     assert.equal((await request(`/api/products/${maximumImageProduct.id}`, 'DELETE', undefined, cookie)).status, 204);

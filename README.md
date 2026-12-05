@@ -15,6 +15,7 @@ A proposta do projeto é demonstrar uma experiência de compra realista para um 
 ## Funcionalidades principais
 
 - Landing page premium com hero, destaques, seções de categoria e depoimentos publicados e salvos no PostgreSQL, separados por loja, produto e serviço
+- Carrosséis na página inicial para produtos em destaque, produtos do bazar e serviços cadastrados, com navegação e controle de reprodução
 - Catálogo completo com seletor de categorias e ordenação por relevância/preço
 - Busca funcional por produtos
 - Página de detalhes do produto
@@ -42,7 +43,7 @@ A proposta do projeto é demonstrar uma experiência de compra realista para um 
 
 ## Como executar localmente
 
-É necessário ter Node.js 20 (a partir da versão 20.19), 22 (a partir da 22.13) ou 24 e posteriores, além de um banco PostgreSQL dedicado ao projeto. Crie o banco e um usuário com permissão para criar tabelas. Copie `.env.example` para `.env` e ajuste `DATABASE_URL` com os dados de conexão locais. Nunca compartilhe ou versione esse arquivo.
+É necessário ter Node.js 20 (a partir da versão 20.19), 22 (a partir da 22.13) ou 24 e posteriores, além de um banco PostgreSQL dedicado ao projeto. Crie o banco e um usuário com permissão para criar tabelas. Copie `.env.example` para `.env`, ajuste `DATABASE_URL` com os dados de conexão locais e configure `TEST_DATABASE_URL` para um banco separado, usado exclusivamente pelos testes. Nunca compartilhe ou versione esse arquivo.
 
 ```bash
 npm install
@@ -72,7 +73,11 @@ No cadastro e no painel do lojista, é possível informar um logo (PNG, JPEG, We
 
 No cadastro de produtos, envie uma imagem (PNG, JPEG, WebP ou GIF de até 2 MB), informe o preço antes do desconto percentual e selecione a condição. Para produtos novos é obrigatório um código universal válido (GTIN-8, GTIN-12, GTIN-13 ou GTIN-14). Marca, modelo, cor, tamanho, peso e dimensões da embalagem são opcionais. Cada loja pode cadastrar até 10 produtos; administradores podem aumentar esse limite na área administrativa. Lojas anteriormente pendentes ainda precisam de aprovação administrativa para publicar produtos.
 
-O cadastro e a importação de serviços exigem login. CPF/CNPJ são únicos separadamente entre contas e entre serviços; a mesma identificação pode aparecer uma vez em cada tipo. Serviços publicados são armazenados no PostgreSQL e exibidos no catálogo público com nome, cidade, telefone e até 10 links opcionais de redes sociais; CPF e CNPJ não são exibidos. Administradores podem editar ou excluir serviços no painel administrativo; os dados de CPF/CNPJ são preservados e não aparecem no painel. Serviços antigos salvos apenas no navegador podem ser importados manualmente na página de serviços, após confirmação; os dados locais não são apagados.
+Novos produtos cadastrados como usados são marcados para o bazar; seminovos e recondicionados não são marcados automaticamente. A regra não altera produtos já cadastrados nem sua marcação ao editar. Produtos do bazar não aparecem na seção de produtos em destaque da página inicial.
+
+O cadastro e a importação de serviços exigem login e autorização de um administrador. CPF/CNPJ são únicos separadamente entre contas e entre serviços; a mesma identificação pode aparecer uma vez em cada tipo. Serviços publicados são armazenados no PostgreSQL e exibidos no catálogo público com nome, cidade, telefone e até 10 links opcionais de redes sociais; CPF e CNPJ não são exibidos. Administradores podem editar ou excluir serviços no painel administrativo; os dados de CPF/CNPJ são preservados e não aparecem no painel. Serviços antigos salvos apenas no navegador podem ser importados manualmente na página de serviços, após confirmação; os dados locais não são apagados.
+
+Administradores podem cadastrar, editar e remover patrocinadores no painel administrativo, informando o nome, a URL pública do logotipo e um site opcional. As marcas cadastradas aparecem no carrossel da página inicial; sem patrocinadores, o carrossel não é exibido. Execute `npm run db:migrate` para criar a tabela antes de usar o recurso.
 
 ### Criar um administrador local
 
@@ -99,10 +104,10 @@ A senha deve ter pelo menos oito caracteres e não ultrapassar 72 bytes. Cliente
 - `npm run db:create-admin` — cria um administrador com variáveis de ambiente
 - `npm run build` — verifica os tipos e gera a versão de produção do frontend
 - `npm run lint` — verifica o código
-- `npm run api:test` — executa testes de integração; requer `TEST_DATABASE_URL` para um banco de teste
+- `npm run api:test` — executa testes de integração usando `TEST_DATABASE_URL` do `.env` ou do ambiente
 - `npm run preview` — visualiza a build localmente
 
-Os testes da API criam e removem um esquema temporário no banco indicado por `TEST_DATABASE_URL`; use um banco dedicado a testes.
+Os testes da API carregam o `.env`, criam e removem esquemas temporários no banco indicado por `TEST_DATABASE_URL`; mantenha essa URL separada do banco da aplicação.
 
 O catálogo de lojistas inclui uma loja de demonstração, vinculada aos produtos iniciais.
 Ela é apenas uma vitrine e não possui conta de acesso. Produtos cadastrados por lojistas

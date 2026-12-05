@@ -11,6 +11,7 @@ export type AuthUser = {
   email: string;
   isAdmin: boolean;
   canCreateStore: boolean;
+  canCreateService: boolean;
   accountType: AccountType;
   documentNumber?: string | null;
   documentType?: BrazilianDocumentType | null;

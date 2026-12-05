@@ -1,0 +1,67 @@
+.item-carousel-controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.item-carousel-controls button {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--white);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.item-carousel-controls button:hover {
+  background: var(--accent-soft);
+}
+
+.item-carousel-track {
+  display: flex;
+  gap: 22px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  padding: 8px 0 16px;
+}
+
+.item-carousel-track::-webkit-scrollbar {
+  display: none;
+}
+
+.item-carousel-item {
+  flex: 0 0 calc((100% - 66px) / 4);
+  min-width: 0;
+  scroll-snap-align: start;
+}
+
+.item-carousel-item > article {
+  height: 100%;
+}
+
+.item-carousel .registered-service-description {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  line-clamp: 4;
+}
+
+@media (max-width: 980px) {
+  .item-carousel-item {
+    flex-basis: calc((100% - 22px) / 2);
+  }
+}
+
+@media (max-width: 640px) {
+  .item-carousel-item {
+    flex-basis: 100%;
+  }
+}

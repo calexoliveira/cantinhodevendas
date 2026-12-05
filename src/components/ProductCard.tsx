@@ -44,12 +44,7 @@ export function ProductCard({ product }: ProductCardProps) {
             </span>
           </div>
         ) : null}
-        {product.isBazaar ? (
-          <>
-            <span className="product-badge bazar-product-badge">Bazar</span>
-            <span className="product-condition">{product.condition}</span>
-          </>
-        ) : product.badge ? (
+        {!product.isBazaar && (product.badge ? (
           <span className="product-badge">{product.badge}</span>
         ) : product.storeName ? (
           <div className="community-seller">
@@ -59,7 +54,7 @@ export function ProductCard({ product }: ProductCardProps) {
               <small>Loja parceira</small>
             </span>
           </div>
-        ) : null}
+        ) : null)}
         {!product.isBazaar && product.condition ? <span className="product-condition">{product.condition}</span> : null}
         <div className="product-price-row">
           <span className="product-price">R$ {product.price}</span>

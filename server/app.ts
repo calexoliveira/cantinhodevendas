@@ -18,6 +18,7 @@ import {
   type Testimonial,
 } from '../shared/testimonials';
 import { socialLinksSchema, webLink } from '../shared/socialLinks';
+import { sponsorInputSchema, type Sponsor } from '../shared/sponsors';
 import { getDocumentDigits, identifyBrazilianDocument, isValidBrazilianDocument } from '../src/utils/brazilianDocument';
 import { pool } from './db';
 
@@ -28,6 +29,7 @@ type UserRow = {
   accountType: 'customer' | 'merchant';
   isAdmin: boolean;
   canCreateStore: boolean;
+  canCreateService: boolean;
   storeApproved: boolean | null;
   documentNumber: string | null;
   documentType: 'cpf' | 'cnpj' | null;
@@ -43,7 +45,8 @@ type UserRow = {
 };
 
 const userQuery = `SELECT u.id, u.name, u.email, u.account_type AS "accountType",
-  u.is_admin AS "isAdmin", u.can_create_store AS "canCreateStore", u.document_number AS "documentNumber",
+  u.is_admin AS "isAdmin", u.can_create_store AS "canCreateStore",
+  u.can_create_service AS "canCreateService", u.document_number AS "documentNumber",
   u.document_type AS "documentType", u.phone, u.address, s.id AS "storeId",
   s.is_approved AS "storeApproved",
   s.product_limit AS "storeProductLimit",
@@ -270,6 +273,73 @@ app.post('/api/testimonials', testimonialLimit, asyncRoute(async (req, res) => {
   res.status(201).json(publicTestimonial(result.rows[0]));
 }));
 
+const sponsorColumns = `id, name, logo_url AS "logoUrl", website_url AS "websiteUrl"`;
+
+app.get('/api/sponsors', asyncRoute(async (_req, res) => {
+  const result = await pool.query<Sponsor>(`SELECT ${sponsorColumns} FROM sponsors ORDER BY created_at, id`);
+  res.json(result.rows);
+}));
+
+const requireSponsorAdmin: RequestHandler = asyncRoute(async (req, res, next) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  if (!user.isAdmin) {
+    res.status(403).json({ error: 'Apenas administradores podem gerenciar patrocinadores.' });
+    return;
+  }
+  next();
+});
+
+app.post('/api/admin/sponsors', requireSponsorAdmin, asyncRoute(async (req, res) => {
+  const parsed = sponsorInputSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Informe o nome e URLs válidas para o patrocinador.' });
+    return;
+  }
+  const { name, logoUrl, websiteUrl } = parsed.data;
+  const result = await pool.query<Sponsor>(
+    `INSERT INTO sponsors (id, name, logo_url, website_url) VALUES ($1, $2, $3, $4) RETURNING ${sponsorColumns}`,
+    [randomUUID(), name, logoUrl, websiteUrl],
+  );
+  res.status(201).json(result.rows[0]);
+}));
+
+app.put('/api/admin/sponsors/:id', requireSponsorAdmin, asyncRoute(async (req, res) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  const parsed = sponsorInputSchema.safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(400).json({ error: 'Informe o nome e URLs válidas para o patrocinador.' });
+    return;
+  }
+  const { name, logoUrl, websiteUrl } = parsed.data;
+  const result = await pool.query<Sponsor>(
+    `UPDATE sponsors SET name = $1, logo_url = $2, website_url = $3 WHERE id = $4 RETURNING ${sponsorColumns}`,
+    [name, logoUrl, websiteUrl, id.data],
+  );
+  if (!result.rowCount) {
+    res.status(404).json({ error: 'Patrocinador não encontrado.' });
+    return;
+  }
+  res.json(result.rows[0]);
+}));
+
+app.delete('/api/admin/sponsors/:id', requireSponsorAdmin, asyncRoute(async (req, res) => {
+  const id = z.string().uuid().safeParse(req.params.id);
+  if (!id.success) {
+    res.status(400).json({ error: 'Patrocinador inválido.' });
+    return;
+  }
+  const result = await pool.query('DELETE FROM sponsors WHERE id = $1', [id.data]);
+  if (!result.rowCount) {
+    res.status(404).json({ error: 'Patrocinador não encontrado.' });
+    return;
+  }
+  res.status(204).end();
+}));
+
 type ServiceRow = Omit<ServiceListing, 'businessName' | 'startingPrice'> & {
   businessName: string | null;
   startingPrice: number | null;
@@ -307,6 +377,10 @@ app.post('/api/services', serviceLimit, asyncRoute(async (req, res) => {
     res.status(401).json({ error: 'Faça login para cadastrar um serviço.' });
     return;
   }
+  if (!user.canCreateService) {
+    res.status(403).json({ error: 'O cadastro de serviços depende de autorização de um administrador.' });
+    return;
+  }
   const parsed = serviceRegistrationSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: 'Dados do serviço inválidos. Confira os campos e o CPF ou CNPJ.' });
@@ -328,6 +402,10 @@ app.post('/api/services/import', serviceLimit, asyncRoute(async (req, res) => {
   const user = await authenticatedUser(req);
   if (!user) {
     res.status(401).json({ error: 'Faça login para importar serviços.' });
+    return;
+  }
+  if (!user.canCreateService) {
+    res.status(403).json({ error: 'A importação de serviços depende de autorização de um administrador.' });
     return;
   }
   const parsed = importServicesSchema.safeParse(req.body);
@@ -752,7 +830,8 @@ app.patch('/api/auth/address', asyncRoute(async (req, res) => {
 
 const adminUserQuery = `SELECT id, name, email, phone, address,
   document_number AS "documentNumber", document_type AS "documentType",
-  account_type AS "accountType", is_admin AS "isAdmin", can_create_store AS "canCreateStore" FROM users`;
+  account_type AS "accountType", is_admin AS "isAdmin", can_create_store AS "canCreateStore",
+  can_create_service AS "canCreateService" FROM users`;
 
 app.get('/api/admin/users', asyncRoute(async (req, res) => {
   const user = await authenticatedUser(req);
@@ -793,6 +872,36 @@ app.patch('/api/admin/users/:id/store-authorization', asyncRoute(async (req, res
   );
   if (!result.rowCount) {
     res.status(409).json({ error: 'Usuário não encontrado, já possui loja ou não pode ser autorizado.' });
+    return;
+  }
+  const updated = await pool.query(`${adminUserQuery} WHERE id = $1`, [id.data]);
+  res.json(updated.rows[0]);
+}));
+
+app.patch('/api/admin/users/:id/service-authorization', asyncRoute(async (req, res) => {
+  const admin = await authenticatedUser(req);
+  if (!admin) {
+    res.status(401).json({ error: 'Faça login para continuar.' });
+    return;
+  }
+  if (!admin.isAdmin) {
+    res.status(403).json({ error: 'Apenas administradores podem autorizar o cadastro de serviços.' });
+    return;
+  }
+  const id = z.string().uuid().safeParse(req.params.id);
+  const parsed = z.object({ authorized: z.boolean() }).strict().safeParse(req.body);
+  if (!id.success || !parsed.success) {
+    res.status(400).json({ error: 'Usuário ou autorização inválidos.' });
+    return;
+  }
+  const result = await pool.query(
+    `UPDATE users SET can_create_service = $1 WHERE id = $2
+     AND EXISTS (SELECT 1 FROM users WHERE id = $3 AND is_admin)
+     RETURNING id`,
+    [parsed.data.authorized, id.data, admin.id],
+  );
+  if (!result.rowCount) {
+    res.status(404).json({ error: 'Usuário não encontrado.' });
     return;
   }
   const updated = await pool.query(`${adminUserQuery} WHERE id = $1`, [id.data]);
@@ -1310,9 +1419,9 @@ app.post('/api/products', asyncRoute(async (req, res) => {
        (store_id, name, category, price, original_price, rating, reviews, image, badge, featured, condition,
         description, stock, sku, brand, warranty_months, delivery_days, free_shipping,
         model, color, size, gtin, weight_kg, package_length_cm, package_width_cm, package_height_cm,
-        discount_percent, image_data, image_type)
+        discount_percent, image_data, image_type, is_bazaar)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18,
-               $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)
+               $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)
        RETURNING id`,
       [storeId, data.name, data.category, salePrice, originalPrice,
         user.isAdmin ? data.rating : 0, user.isAdmin ? data.reviews : 0,
@@ -1320,7 +1429,7 @@ app.post('/api/products', asyncRoute(async (req, res) => {
         data.stock, data.sku ?? null, data.brand ?? null, data.warrantyMonths, data.deliveryDays, data.freeShipping ?? false,
         data.model ?? null, data.color ?? null, data.size ?? null, data.gtin ?? null, data.weightKg ?? null,
         data.packageLengthCm ?? null, data.packageWidthCm ?? null, data.packageHeightCm ?? null,
-        data.discountPercent ?? null, imageData, imageType],
+        data.discountPercent ?? null, imageData, imageType, data.condition === 'usado'],
     );
     if (client) await client.query('COMMIT');
     productId = result.rows[0].id;

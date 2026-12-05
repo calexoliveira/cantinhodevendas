@@ -1,8 +1,10 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ProductCard } from '../../components/ProductCard';
+import { ServiceListingCard } from '../../components/ServiceListingCard';
 import { categoryImages, collectionImages, heroVisual } from '../../data/products';
 import { useCatalog } from '../../context/useCatalog';
+import { useServices } from '../../context/useServices';
 import { apiRequest, errorMessage } from '../../api';
 import {
   type Testimonial,
@@ -10,8 +12,21 @@ import {
   testimonialSubjectTypes,
 } from '../../../shared/testimonials';
 import './services-hero.css';
+import { SponsorCarousel } from './SponsorCarousel';
+import { ItemCarousel } from './ItemCarousel';
 
 const homeFeatureSlides = ['Novidades', 'Serviços', 'Ofertas'];
+const MAX_SPOTLIGHT_PRODUCT_NAME_LENGTH = 37;
+
+function truncateSpotlightProductName(name: string) {
+  const characters = Array.from(name);
+
+  if (characters.length <= MAX_SPOTLIGHT_PRODUCT_NAME_LENGTH) {
+    return name;
+  }
+
+  return `${characters.slice(0, MAX_SPOTLIGHT_PRODUCT_NAME_LENGTH - 3).join('').trimEnd()}...`;
+}
 
 const testimonialSections: { subjectType: TestimonialSubjectType; title: string; subjectLabel: string }[] = [
   { subjectType: 'store', title: 'Sobre lojas', subjectLabel: 'Nome da loja' },
@@ -39,8 +54,9 @@ const curatedCollections = [
 
 export function Home() {
   const { products } = useCatalog();
-  const featuredProducts = products.filter((product) => product.featured).slice(0, 4);
-  const usedProducts = products.filter((product) => product.isBazaar).slice(0, 3);
+  const { services, error: servicesError, loading: servicesLoading, retry: retryServices } = useServices();
+  const featuredProducts = products.filter((product) => product.featured && !product.isBazaar);
+  const usedProducts = products.filter((product) => product.isBazaar);
   const spotlightOffer = products.find((product) => product.originalPrice && !product.featured) ?? products[0];
   const [email, setEmail] = useState('');
   const [newsletterMessage, setNewsletterMessage] = useState('');
@@ -134,8 +150,7 @@ export function Home() {
          <span className="eyebrow">Novidades da semana</span>
          <h1>Encontre peças que refletem seu estilo.</h1>
          <p>
-           Explore uma seleção premium de roupas, acessórios e tecnologia para aproveitar cada
-           momento do seu dia com conforto e presença.
+           Moda, tecnologia e novidades para o seu dia a dia.
          </p>
 
          <div className="hero-actions">
@@ -175,9 +190,9 @@ export function Home() {
           <section className={`services-hero home-feature-slide${activeFeatureSlide === 1 ? ' is-active' : ''}`} aria-hidden={activeFeatureSlide !== 1}>
             <div className="services-hero-copy">
               <span className="eyebrow">Cuidado em cada etapa</span>
-              <h2>Encontre profissionais para ajudar em cada etapa.</h2>
+              <h2>Profissionais para facilitar sua rotina.</h2>
               <p>
-                Serviços e orientações para facilitar sua rotina e suas escolhas.
+                Encontre serviços e orientações para suas escolhas.
               </p>
               <Link to="/servicos" className="primary-btn">
                 Explorar serviços <span aria-hidden="true">→</span>
@@ -199,7 +214,9 @@ export function Home() {
             <>
             <div className="home-offer-copy">
               <span className="eyebrow">Oferta em destaque</span>
-              <h2>{spotlightOffer.name}</h2>
+              <h2 aria-label={spotlightOffer.name} title={spotlightOffer.name}>
+                {truncateSpotlightProductName(spotlightOffer.name)}
+              </h2>
               <p>{spotlightOffer.description}</p>
               <div className="home-offer-prices">
                 <strong>{spotlightOffer.price.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}</strong>
@@ -209,7 +226,7 @@ export function Home() {
               </div>
               <Link to={`/produtos/${spotlightOffer.id}`} className="primary-btn">Ver oferta</Link>
             </div>
-            <div className="hero-visual home-offer-visual">
+            <div className="hero-visual home-offer-visual" >
               <img src={spotlightOffer.image} alt={spotlightOffer.name} />
             </div>
             </>
@@ -247,13 +264,7 @@ export function Home() {
         </nav>
       </div>
 
-      <div className="brand-strip">
-        <span>Versace</span>
-        <span>Zara</span>
-        <span>Gucci</span>
-        <span>Prada</span>
-        <span>Calvin Klein</span>
-      </div>
+      <SponsorCarousel />
 
       <section className="section">
         <div className="section-header">
@@ -261,11 +272,28 @@ export function Home() {
          <Link to="/produtos">Ver todos</Link>
         </div>
 
-        <div className="product-grid">
+        <ItemCarousel label="Produtos em destaque" emptyMessage="Ainda não há produtos em destaque.">
          {featuredProducts.map((product) => (
            <ProductCard key={product.id} product={product} />
          ))}
+        </ItemCarousel>
+      </section>
+
+      <section className="section">
+        <div className="section-header">
+          <h2>Serviços</h2>
+          <Link to="/servicos">Ver todos</Link>
         </div>
+        {servicesLoading ? <p>Carregando serviços...</p> : servicesError ? (
+          <div>
+            <p className="auth-error" role="alert">{servicesError}</p>
+            <button type="button" className="secondary-btn" onClick={retryServices}>Tentar novamente</button>
+          </div>
+        ) : (
+          <ItemCarousel label="Serviços" emptyMessage="Ainda não há serviços cadastrados.">
+            {services.map((service) => <ServiceListingCard key={service.id} service={service} />)}
+          </ItemCarousel>
+        )}
       </section>
 
       <section className="section bazar-section">
@@ -277,6 +305,11 @@ export function Home() {
           <Link to="/produtos?condition=used">Ver bazar</Link>
         </div>
 
+        <ItemCarousel label="Produtos do bazar" emptyMessage="Ainda não há produtos no bazar.">
+          {usedProducts.map((product) => (
+            <ProductCard key={product.id} product={product} />
+          ))}
+        </ItemCarousel>
         <div className="bazar-story">
           <div className="bazar-story-copy">
             <p>
@@ -306,13 +339,7 @@ export function Home() {
             <strong>Seu próximo favorito já pode ter uma história.</strong>
             <Link to="/produtos?condition=used">Explorar peças selecionadas <span aria-hidden="true">→</span></Link>
           </div>
-        </div>
-
-        <div className="product-grid bazar-grid">
-          {usedProducts.map((product) => (
-            <ProductCard key={product.id} product={product} />
-          ))}
-        </div>
+        </div>        
       </section>
 
       <section className="section">

@@ -186,9 +186,11 @@ export function Servicos() {
             <h1 id="registered-services-title">Rede de Serviços</h1>
             <p>Conheça os prestadores e encontre um serviço para a sua necessidade.</p>
           </div>
-          <a href="#cadastrar-servico" className="secondary-btn">
-            Anuncie seu serviço
-          </a>
+          {user?.canCreateService ? (
+            <a href="#cadastrar-servico" className="secondary-btn">
+              Anuncie seu serviço
+            </a>
+          ) : null}
         </div>
 
         {loading ? (
@@ -241,7 +243,7 @@ export function Servicos() {
           <p>Nome, cidade e telefone serão públicos. CPF ou CNPJ não aparecem no catálogo.</p>
         </div>
 
-        {user ? (
+        {user?.canCreateService ? (
           <>
         <form className="service-registration-form" onSubmit={handleSubmit}>
           <fieldset className="service-fields" disabled={busy}>
@@ -429,6 +431,10 @@ export function Servicos() {
           </div>
         ) : null}
           </>
+        ) : user ? (
+          <div role="status">
+            <p>O cadastro de serviços fica disponível após autorização de um administrador.</p>
+          </div>
         ) : (
           <div className="service-form-success">
             <p>Entre na sua conta para cadastrar ou importar um serviço.</p>

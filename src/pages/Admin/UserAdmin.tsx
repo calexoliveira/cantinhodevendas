@@ -14,6 +14,7 @@ type AdminUser = {
   accountType: 'customer' | 'merchant';
   isAdmin: boolean;
   canCreateStore: boolean;
+  canCreateService: boolean;
 };
 
 function UserEditor({ user, onSaved, onCancel }: {
@@ -117,17 +118,23 @@ export function UserAdmin() {
 
   useEffect(() => { void loadUsers(); }, [loadUsers]);
 
-  const changeAuthorization = async (item: AdminUser) => {
+  const changeAuthorization = async (item: AdminUser, permission: 'store' | 'service') => {
     setError('');
     setMessage('');
     setAuthorizationBusyId(item.id);
     try {
-      const updated = await apiRequest<AdminUser>(`/admin/users/${encodeURIComponent(item.id)}/store-authorization`, {
+      const authorized = permission === 'store' ? item.canCreateStore : item.canCreateService;
+      const updated = await apiRequest<AdminUser>(
+        `/admin/users/${encodeURIComponent(item.id)}/${permission}-authorization`, {
         method: 'PATCH',
-        body: JSON.stringify({ authorized: !item.canCreateStore }),
+        body: JSON.stringify({ authorized: !authorized }),
       });
       setUsers((current) => current.map((entry) => entry.id === updated.id ? updated : entry));
-      setMessage(updated.canCreateStore ? 'Usuário autorizado a cadastrar uma loja.' : 'Autorização removida.');
+      const isAuthorized = permission === 'store' ? updated.canCreateStore : updated.canCreateService;
+      const subject = permission === 'store' ? 'uma loja' : 'serviços';
+      setMessage(isAuthorized
+        ? `Usuário autorizado a cadastrar ${subject}.`
+        : `Autorização para cadastrar ${subject} removida.`);
       if (updated.id === user?.id) {
         try {
           await refreshUser();
@@ -170,16 +177,21 @@ export function UserAdmin() {
                 <span>{item.email}</span>
                 <small>{item.documentNumber ? formatBrazilianDocument(item.documentNumber) : 'Documento não informado'}</small>
                 {item.accountType === 'customer' ? <small>{item.canCreateStore ? 'Autorizado a cadastrar loja' : 'Sem autorização para cadastrar loja'}</small> : null}
+                <small>{item.canCreateService ? 'Autorizado a cadastrar serviços' : 'Sem autorização para cadastrar serviços'}</small>
               </div>
               <button type="button" className="secondary-btn" onClick={() => { setMessage(''); setEditing(item); }}>
                 Editar
               </button>
               {item.accountType === 'customer' ? (
                 <button type="button" className="secondary-btn" disabled={authorizationBusyId !== null}
-                  onClick={() => void changeAuthorization(item)}>
-                  {authorizationBusyId === item.id ? 'Salvando...' : item.canCreateStore ? 'Revogar autorização' : 'Autorizar loja'}
+                  onClick={() => void changeAuthorization(item, 'store')}>
+                  {authorizationBusyId === item.id ? 'Salvando...' : item.canCreateStore ? 'Revogar autorização de loja' : 'Autorizar loja'}
                 </button>
               ) : null}
+              <button type="button" className="secondary-btn" disabled={authorizationBusyId !== null}
+                onClick={() => void changeAuthorization(item, 'service')}>
+                {authorizationBusyId === item.id ? 'Salvando...' : item.canCreateService ? 'Revogar autorização de serviços' : 'Autorizar serviços'}
+              </button>
             </article>
           ))}
           {!users.length && !error ? <p>Nenhum usuário cadastrado.</p> : null}

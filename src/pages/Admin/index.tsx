@@ -10,6 +10,7 @@ import { ServiceApprovals } from './ServiceApprovals';
 import { StoreApprovals } from './StoreApprovals';
 import { StoreProductLimits } from './StoreProductLimits';
 import { UserAdmin } from './UserAdmin';
+import { SponsorAdmin } from './SponsorAdmin';
 import type { Product } from '../../data/products';
 
 export function Admin() {
@@ -54,6 +55,7 @@ export function Admin() {
       <StoreProductLimits />
       <ServiceApprovals />
       <UserAdmin />
+      <SponsorAdmin />
 
       <section className="admin-metrics">
         <div className="metric-card">
