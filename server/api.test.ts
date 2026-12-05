@@ -54,6 +54,7 @@ test('accounts and products enforce store ownership', async () => {
     await control.query(await readFile(new URL('./migrations/017_store_product_limits.sql', import.meta.url), 'utf8'));
     await control.query(await readFile(new URL('./migrations/018_service_authorization.sql', import.meta.url), 'utf8'));
     await control.query(await readFile(new URL('./migrations/019_sponsors.sql', import.meta.url), 'utf8'));
+    await control.query(await readFile(new URL('./migrations/020_account_favorites.sql', import.meta.url), 'utf8'));
     const { app } = await import('./app');
     testPool = (await import('./db')).pool;
     server = app.listen(0, '127.0.0.1');
@@ -193,6 +194,12 @@ test('accounts and products enforce store ownership', async () => {
     assert.equal(allServices.length, 1);
     assert.ok(allServices.every((entry: object) => !('documentNumber' in entry) && !('legacyKey' in entry)));
     assert.equal((await request(`/api/services/${publicService.id}/social-links`, 'PATCH', { socialLinks: [] })).status, 401);
+    assert.equal((await request('/api/favorites')).status, 401);
+    assert.equal((await request(`/api/favorites/services/${publicService.id}`, 'PUT')).status, 401);
+    assert.equal((await request(`/api/favorites/services/${publicService.id}`, 'DELETE')).status, 401);
+    assert.equal((await request(`/api/favorites/services/${publicService.id}`, 'PUT', undefined, serviceCookie)).status, 404);
+    assert.equal((await request('/api/favorites/services/invalid', 'PUT', undefined, serviceCookie)).status, 400);
+    assert.equal((await request('/api/favorites/products/1', 'PUT', undefined, serviceCookie)).status, 400);
 
     const registration = {
       name: 'Lojista Teste', email: 'lojista@example.invalid', password: 'test-password',
@@ -245,6 +252,7 @@ test('accounts and products enforce store ownership', async () => {
     const hiddenPendingStore = z.array(z.object({ id: z.string() }))
       .parse(await (await request('/api/stores')).json());
     assert.equal(hiddenPendingStore.some((store) => store.id === user.storeId), false);
+    assert.equal((await request(`/api/favorites/stores/${user.storeId}`, 'PUT', undefined, serviceCookie)).status, 404);
     await control.query('UPDATE users SET is_admin = true WHERE id = $1', [user.id]);
     const sponsorInput = { name: 'Marca teste', logoUrl: 'https://example.invalid/logo.png', websiteUrl: null };
     assert.deepEqual(await (await request('/api/sponsors')).json(), []);
@@ -293,6 +301,45 @@ test('accounts and products enforce store ownership', async () => {
       .parse(await (await request('/api/admin/stores/pending', 'GET', undefined, cookie)).json());
     assert.ok(pendingStores.some((store) => store.id === user.storeId));
     assert.equal((await request(`/api/admin/stores/${user.storeId}/approval`, 'PATCH', undefined, cookie)).status, 200);
+    const serviceFavoritePath = `/api/favorites/services/${publicService.id}`;
+    const storeFavoritePath = `/api/favorites/stores/${user.storeId}`;
+    assert.equal((await request(serviceFavoritePath, 'PUT', undefined, serviceCookie)).status, 204);
+    assert.equal((await request(serviceFavoritePath, 'PUT', undefined, serviceCookie)).status, 204);
+    assert.equal((await request(storeFavoritePath, 'PUT', undefined, serviceCookie)).status, 204);
+    const favoriteSchema = z.object({
+      services: z.array(publicServiceSchema),
+      stores: z.array(z.object({ id: z.string(), name: z.string() })),
+    });
+    const favorites = favoriteSchema.parse(await (await request('/api/favorites', 'GET', undefined, serviceCookie)).json());
+    assert.deepEqual(favorites.services.map((entry) => entry.id), [publicService.id]);
+    assert.deepEqual(favorites.stores.map((entry) => entry.id), [user.storeId]);
+    assert.equal('documentNumber' in favorites.services[0], false);
+    const secondSession = await request('/api/auth/login', 'POST', {
+      email: serviceUser.email, password: serviceUser.password,
+    });
+    assert.equal(secondSession.status, 200);
+    const secondSessionCookie = secondSession.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(secondSessionCookie);
+    assert.deepEqual(favoriteSchema.parse(await (await request('/api/favorites', 'GET', undefined, secondSessionCookie)).json()), favorites);
+    await control.query('UPDATE stores SET is_approved = false WHERE id = $1', [user.storeId]);
+    assert.equal(favoriteSchema.parse(await (await request('/api/favorites', 'GET', undefined, serviceCookie)).json()).stores.length, 0);
+    await control.query('UPDATE stores SET is_approved = true WHERE id = $1', [user.storeId]);
+    assert.deepEqual(favoriteSchema.parse(await (await request('/api/favorites', 'GET', undefined, cookie)).json()), {
+      services: [], stores: [],
+    });
+    assert.equal((await request(serviceFavoritePath, 'DELETE', undefined, cookie)).status, 204);
+    assert.equal(favoriteSchema.parse(await (await request('/api/favorites', 'GET', undefined, serviceCookie)).json()).services.length, 1);
+    assert.equal((await request(serviceFavoritePath, 'DELETE', undefined, serviceCookie)).status, 204);
+    assert.equal((await request(storeFavoritePath, 'DELETE', undefined, serviceCookie)).status, 204);
+    assert.deepEqual(favoriteSchema.parse(await (await request('/api/favorites', 'GET', undefined, serviceCookie)).json()), {
+      services: [], stores: [],
+    });
+    assert.equal((await request('/api/favorites/stores/nonexistent', 'PUT', undefined, serviceCookie)).status, 404);
+    await control.query("INSERT INTO stores (id, name, is_approved) VALUES ('temporary-favorite-store', 'Loja temporária', true)");
+    assert.equal((await request('/api/favorites/stores/temporary-favorite-store', 'PUT', undefined, serviceCookie)).status, 204);
+    await control.query("DELETE FROM stores WHERE id = 'temporary-favorite-store'");
+    const removedFavorite = await control.query("SELECT 1 FROM favorite_stores WHERE store_id = 'temporary-favorite-store'");
+    assert.equal(removedFavorite.rowCount, 0);
     const approvedSession = z.object({ user: z.object({ storeApproved: z.boolean() }) })
       .parse(await (await request('/api/auth/me', 'GET', undefined, cookie)).json());
     assert.equal(approvedSession.user.storeApproved, true);

@@ -68,8 +68,13 @@ export function AccountSettings({ user }: { user: AuthUser }) {
           <button type="button" className="btn btn-logout" onClick={() => { setError(''); setMessage(''); setDeleting(true); }}>
             Excluir conta
           </button>
-          {user.accountType === 'merchant' ? (
-            <Link to="/lojista/painel" className="primary-btn">Acessar painel do lojista</Link>
+          {user.accountType === 'merchant' || user.canCreateStore ? (
+            <Link to={user.accountType === 'merchant' ? '/lojista/painel' : '/lojista/cadastro'} className="primary-btn">
+              Acessar painel do lojista
+            </Link>
+          ) : null}
+          {user.canCreateService ? (
+            <Link to="/servicos#cadastrar-servico" className="primary-btn">Acessar painel de serviços</Link>
           ) : null}
         </div>
       ) : null}

@@ -1,7 +1,5 @@
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
-import { ConvertToMerchantForm } from '../components/ConvertToMerchantForm';
 import { MerchantStoresManager } from '../components/MerchantStoresManager';
 import { ReferralForm } from '../components/ReferralForm';
 import { ReferralStats } from '../components/ReferralStats';
@@ -13,7 +11,6 @@ import '../components/referrals.css';
 
 export function ProfilePage() {
   const auth = useAuth();
-  const [converted, setConverted] = useState(false);
   const [referralRefresh, setReferralRefresh] = useState(0);
 
   const refreshAuthorization = async () => {
@@ -73,14 +70,6 @@ export function ProfilePage() {
 
         <AccountSettings key={auth.user.id} user={auth.user} />
 
-        {auth.user.accountType === 'customer' && auth.user.canCreateStore && !converted && (
-          <section className="profile-section">
-            <ConvertToMerchantForm
-              onSuccess={() => setConverted(true)}
-            />
-          </section>
-        )}
-
         {auth.user.accountType === 'customer' && !auth.user.canCreateStore && (
           <section className="profile-section">
             <p>O cadastro de loja fica disponível após autorização de um administrador.</p>
@@ -90,22 +79,14 @@ export function ProfilePage() {
           </section>
         )}
 
-        <section className="profile-section">
-          {auth.user.canCreateService ? (
-            <>
-              <h2>Cadastro de serviços</h2>
-              <p>Você está autorizado a cadastrar serviços.</p>
-              <Link to="/servicos#cadastrar-servico" className="primary-btn">Cadastrar serviço</Link>
-            </>
-          ) : (
-            <>
-              <p>O cadastro de serviços fica disponível após autorização de um administrador.</p>
-              <button type="button" className="secondary-btn" onClick={() => void refreshAuthorization()}>
-                Atualizar autorização
-              </button>
-            </>
-          )}
-        </section>
+        {!auth.user.canCreateService && (
+          <section className="profile-section">
+            <p>O cadastro de serviços fica disponível após autorização de um administrador.</p>
+            <button type="button" className="secondary-btn" onClick={() => void refreshAuthorization()}>
+              Atualizar autorização
+            </button>
+          </section>
+        )}
 
         {auth.user.accountType === 'merchant' && (
           <section className="profile-section">

@@ -1,7 +1,6 @@
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../context/useAuth';
-import { StoreLinks } from '../../components/StoreLinks';
-import { StoreLogo } from '../../components/StoreLogo';
+import { MerchantCard } from '../../components/MerchantCard';
 
 export function Lojistas() {
   const { merchants } = useAuth();
@@ -16,19 +15,7 @@ export function Lojistas() {
       {merchants.length ? (
         <section className="merchant-grid" aria-label="Catálogo de lojistas">
           {merchants.map((merchant) => (
-            <article className="merchant-card" key={merchant.id}>
-              <span className="account-label">Loja cadastrada</span>
-              <StoreLogo name={merchant.name} logo={merchant.logo} />
-              <h2>{merchant.name}</h2>
-              <p>{merchant.address || 'Endereço comercial não informado.'}</p>
-              <StoreLinks website={merchant.website} socialLinks={merchant.socialLinks} />
-              <Link
-                to={`/produtos?storeId=${encodeURIComponent(merchant.id)}&storeName=${encodeURIComponent(merchant.name)}`}
-                className="secondary-btn"
-              >
-                Explorar produtos
-              </Link>
-            </article>
+            <MerchantCard key={merchant.id} merchant={merchant} />
           ))}
         </section>
       ) : (

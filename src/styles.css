@@ -1136,6 +1136,70 @@ a {
   padding-bottom: 16px;
 }
 
+.favorites-section {
+  padding-bottom: 32px;
+}
+
+.favorites-section h2 {
+  margin-bottom: 18px;
+}
+
+.favorites-section > p,
+.favorites-login {
+  color: var(--muted);
+}
+
+.favorites-section > p a,
+.favorites-login a {
+  color: var(--text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.favorites-service-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 20px;
+}
+
+.account-favorite-button {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--white);
+  color: var(--text);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+.account-favorite-button.active {
+  background: #111827;
+  border-color: #111827;
+  color: #fbbf24;
+}
+
+.account-favorite-button:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.account-favorite-error {
+  color: var(--text);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.account-favorite-error button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  text-decoration: underline;
+}
+
 .account-layout {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1204,6 +1268,14 @@ a {
 
 .merchant-card h2 {
   font-size: 1.4rem;
+}
+
+.merchant-card-heading {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
 }
 
 .merchant-card p {

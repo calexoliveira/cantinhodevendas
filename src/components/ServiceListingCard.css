@@ -80,6 +80,16 @@
   gap: 3px;
 }
 
+.registered-service-provider .account-favorite-control,
+.registered-service-provider > .account-favorite-button {
+  margin-left: auto;
+}
+
+.registered-service-provider .account-favorite-control {
+  display: block;
+  max-width: 55%;
+}
+
 .registered-service-provider-label {
   color: var(--muted);
   font-size: 0.72rem;

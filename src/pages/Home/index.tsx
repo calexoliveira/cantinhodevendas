@@ -197,9 +197,6 @@ export function Home() {
               <Link to="/servicos" className="primary-btn">
                 Explorar serviços <span aria-hidden="true">→</span>
               </Link>
-              <Link to="/servicos#cadastrar-servico" className="secondary-btn service-provider-cta">
-                Cadastre seu serviço
-              </Link>
             </div>
 
             <div className="services-hero-note">

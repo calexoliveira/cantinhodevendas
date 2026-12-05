@@ -23,7 +23,8 @@ export function NavBar({ darkMode, onToggleTheme }: NavBarProps) {
  const [showTopAlert, setShowTopAlert] = useState(true);
  const navigate = useNavigate();
  const { itemCount } = useCart();
- const { favorites } = useFavorites();
+ const { favorites, accountFavorites } = useFavorites();
+ const favoriteCount = favorites.length + accountFavorites.services.length + accountFavorites.stores.length;
  const { user, logout } = useAuth();
  const accountPath = user?.accountType === 'merchant' ? '/lojista/painel' : '/conta';
  const accountLabel = user
@@ -119,7 +120,7 @@ export function NavBar({ darkMode, onToggleTheme }: NavBarProps) {
 
            <NavLink to="/favoritos" className="icon-button favorite-pill" aria-label="Favoritos">
              ♥
-             {favorites.length > 0 ? <span>{favorites.length}</span> : null}
+             {favoriteCount > 0 ? <span>{favoriteCount}</span> : null}
            </NavLink>
            <NavLink to="/carrinho" className="icon-button cart-pill" aria-label="Carrinho">
              🛒

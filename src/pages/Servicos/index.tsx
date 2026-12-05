@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ServiceListingCard } from '../../components/ServiceListingCard';
 import { apiRequest, errorMessage } from '../../api';
 import { getLegacyServices, importLegacyServices, serviceCategories, type ServiceListing, type ServiceProviderType, type ServiceRegistration } from '../../data/services';
@@ -75,6 +75,7 @@ const initialForm: ServiceForm = {
 };
 
 export function Servicos() {
+  const { hash } = useLocation();
   const [form, setForm] = useState(initialForm);
   const { user } = useAuth();
   const { services: registeredServices, error: loadError, loading, retry } = useServices();
@@ -88,6 +89,15 @@ export function Servicos() {
   const documentIsValid =
     isValidBrazilianDocument(form.documentNumber) &&
     documentType === (form.providerType === 'individual' ? 'cpf' : 'cnpj');
+
+  useEffect(() => {
+    if (hash === '#cadastrar-servico') {
+      const section = document.getElementById('cadastrar-servico');
+      const header = document.querySelector('.site-header');
+      if (section && header) section.style.scrollMarginTop = `${Math.ceil(header.getBoundingClientRect().height) + 16}px`;
+      section?.scrollIntoView();
+    }
+  }, [hash]);
 
   useEffect(() => {
     try {

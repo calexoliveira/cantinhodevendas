@@ -19,7 +19,7 @@ A proposta do projeto é demonstrar uma experiência de compra realista para um 
 - Catálogo completo com seletor de categorias e ordenação por relevância/preço
 - Busca funcional por produtos
 - Página de detalhes do produto
-- Sistema de favoritos com persistência local
+- Favoritos de produtos no navegador e de serviços e lojas na conta
 - Carrinho com atualização de quantidade e valor total
 - Fluxo de checkout com resumo do pedido
 - Autenticação por sessão para clientes, lojistas e administradores
@@ -71,6 +71,8 @@ As migrações em `server/migrations` são aplicadas uma vez, em ordem de nome. 
 
 No cadastro e no painel do lojista, é possível informar um logo (PNG, JPEG, WebP ou GIF de até 256 KB), site e até 10 links de redes sociais. O site e as redes também podem ser editados no perfil da conta. Essas informações são opcionais e aparecem no catálogo de lojistas.
 
+Em **Gerenciar conta**, usuários autorizados encontram os acessos ao cadastro de loja e ao formulário de serviços; lojistas já cadastrados acessam diretamente seu painel.
+
 No cadastro de produtos, envie uma imagem (PNG, JPEG, WebP ou GIF de até 2 MB), informe o preço antes do desconto percentual e selecione a condição. Para produtos novos é obrigatório um código universal válido (GTIN-8, GTIN-12, GTIN-13 ou GTIN-14). Marca, modelo, cor, tamanho, peso e dimensões da embalagem são opcionais. Cada loja pode cadastrar até 10 produtos; administradores podem aumentar esse limite na área administrativa. Lojas anteriormente pendentes ainda precisam de aprovação administrativa para publicar produtos.
 
 Novos produtos cadastrados como usados são marcados para o bazar; seminovos e recondicionados não são marcados automaticamente. A regra não altera produtos já cadastrados nem sua marcação ao editar. Produtos do bazar não aparecem na seção de produtos em destaque da página inicial.
@@ -78,6 +80,8 @@ Novos produtos cadastrados como usados são marcados para o bazar; seminovos e r
 O cadastro e a importação de serviços exigem login e autorização de um administrador. CPF/CNPJ são únicos separadamente entre contas e entre serviços; a mesma identificação pode aparecer uma vez em cada tipo. Serviços publicados são armazenados no PostgreSQL e exibidos no catálogo público com nome, cidade, telefone e até 10 links opcionais de redes sociais; CPF e CNPJ não são exibidos. Administradores podem editar ou excluir serviços no painel administrativo; os dados de CPF/CNPJ são preservados e não aparecem no painel. Serviços antigos salvos apenas no navegador podem ser importados manualmente na página de serviços, após confirmação; os dados locais não são apagados.
 
 Administradores podem cadastrar, editar e remover patrocinadores no painel administrativo, informando o nome, a URL pública do logotipo e um site opcional. As marcas cadastradas aparecem no carrossel da página inicial; sem patrocinadores, o carrossel não é exibido. Execute `npm run db:migrate` para criar a tabela antes de usar o recurso.
+
+Para salvar serviços e lojas favoritos na conta, execute `npm run db:migrate` antes de usar o recurso.
 
 ### Criar um administrador local
 
@@ -138,6 +142,6 @@ Esse projeto funciona como uma base sólida para apresentação de portfólio, d
 
 ## Observação
 
-Contas, lojas e produtos novos são persistidos no PostgreSQL. Os dados antigos dessas áreas permanecem no navegador, mas não são migrados nem usados automaticamente pelo backend: é necessário criar novas contas e cadastrar novamente produtos próprios. Carrinho, favoritos, pedidos e serviços continuam armazenados no navegador; o checkout e os pagamentos continuam simulados.
+Contas, lojas, produtos, serviços e favoritos de serviços e lojas são persistidos no PostgreSQL. Para favoritar serviços ou lojas, é necessário entrar na conta; esses favoritos ficam disponíveis em outros dispositivos. Favoritos de produtos e carrinho permanecem no navegador. Os dados antigos de contas, lojas e produtos no navegador não são migrados automaticamente. O checkout e os pagamentos continuam simulados.
 
 A configuração fornecida é para desenvolvimento local. Antes de publicar o sistema, é necessário preparar a implantação com HTTPS e revisar segurança, privacidade, backups e os demais fluxos ainda simulados.

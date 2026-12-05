@@ -11,6 +11,7 @@ import { Home } from '../pages/Home';
 import { Informacoes } from '../pages/Informacoes';
 import { Login } from '../pages/Login';
 import { PainelLojista } from '../pages/Lojista';
+import { CadastroLoja } from '../pages/Lojista/Cadastro';
 import { Lojistas } from '../pages/Lojistas';
 import { PedidoDetalhes, Pedidos } from '../pages/Pedidos';
 import { Produtos } from '../pages/Produtos';
@@ -36,6 +37,7 @@ export function AppRoutes() {
       <Route path="/cadastro/usuario" element={<CadastroUsuario />} />
       <Route path="/cadastro/lojista" element={<CadastroLojista />} />
       <Route path="/lojista/painel" element={<PainelLojista />} />
+      <Route path="/lojista/cadastro" element={<CadastroLoja />} />
       <Route path="/carrinho" element={<Carrinho />} />
       <Route path="/checkout" element={<Checkout />} />
       <Route path="/admin" element={<Admin />} />

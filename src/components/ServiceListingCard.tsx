@@ -1,4 +1,5 @@
 import type { ServiceListing } from '../data/services';
+import { AccountFavoriteButton } from './AccountFavoriteButton';
 import { StoreLinks } from './StoreLinks';
 import './ServiceListingCard.css';
 
@@ -28,6 +29,7 @@ export function ServiceListingCard({ service }: ServiceListingCardProps) {
             <span className="registered-service-provider-label">Prestador</span>
             <strong>{providerName}</strong>
           </div>
+          <AccountFavoriteButton type="services" item={service} name={service.serviceName} />
         </div>
 
         <h3>{service.serviceName}</h3>

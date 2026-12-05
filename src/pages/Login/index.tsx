@@ -1,18 +1,22 @@
 import { useState, type FormEvent } from 'react';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/useAuth';
 import { errorMessage } from '../../api';
 
 export function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, login } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const state: unknown = location.state;
+  const returnTo = state && typeof state === 'object' && 'returnTo' in state && typeof state.returnTo === 'string'
+    && state.returnTo.startsWith('/') && !state.returnTo.startsWith('//') ? state.returnTo : null;
 
   if (user) {
-    return <Navigate to={user.accountType === 'merchant' ? '/lojista/painel' : '/conta'} replace />;
+    return <Navigate to={returnTo ?? (user.accountType === 'merchant' ? '/lojista/painel' : '/conta')} replace />;
   }
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
@@ -22,7 +26,7 @@ export function Login() {
     setBusy(true);
     try {
       const accountType = await login(email, password);
-      navigate(accountType === 'merchant' ? '/lojista/painel' : '/conta');
+      navigate(returnTo ?? (accountType === 'merchant' ? '/lojista/painel' : '/conta'));
     } catch (reason) {
       setError(errorMessage(reason));
     } finally {

@@ -1127,6 +1127,81 @@ app.get('/api/stores', asyncRoute(async (_req, res) => {
   res.json(result.rows);
 }));
 
+app.get('/api/favorites', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para consultar seus favoritos.' });
+    return;
+  }
+  const [services, stores] = await Promise.all([
+    pool.query<ServiceRow>(
+      `${serviceQuery} WHERE is_approved AND id IN
+        (SELECT service_id FROM favorite_services WHERE user_id = $1) ORDER BY service_name, id`,
+      [user.id],
+    ),
+    pool.query(
+      `SELECT id, name, address, logo, website, social_links AS "socialLinks" FROM stores
+       WHERE is_approved AND id IN (SELECT store_id FROM favorite_stores WHERE user_id = $1)
+       ORDER BY name, id`,
+      [user.id],
+    ),
+  ]);
+  res.json({ services: services.rows.map(publicService), stores: stores.rows });
+}));
+
+const favoriteTypes = {
+  services: { table: 'services', favoritesTable: 'favorite_services', foreignKey: 'service_id' },
+  stores: { table: 'stores', favoritesTable: 'favorite_stores', foreignKey: 'store_id' },
+} as const;
+
+app.put('/api/favorites/:type/:id', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para salvar favoritos.' });
+    return;
+  }
+  const type = z.enum(['services', 'stores']).safeParse(req.params.type);
+  const id = (type.success && type.data === 'services' ? z.string().uuid() : z.string().min(1).max(254))
+    .safeParse(req.params.id);
+  if (!type.success || !id.success) {
+    res.status(400).json({ error: 'Favorito inválido.' });
+    return;
+  }
+  const { table, favoritesTable, foreignKey } = favoriteTypes[type.data];
+  const result = await pool.query<{ found: boolean }>(
+    `WITH target AS (SELECT id FROM ${table} WHERE id = $2 AND is_approved),
+     added AS (
+       INSERT INTO ${favoritesTable} (user_id, ${foreignKey})
+       SELECT $1, id FROM target ON CONFLICT DO NOTHING
+     )
+     SELECT EXISTS (SELECT 1 FROM target) AS found`,
+    [user.id, id.data],
+  );
+  if (!result.rows[0].found) {
+    res.status(404).json({ error: 'Serviço ou loja não encontrado.' });
+    return;
+  }
+  res.status(204).end();
+}));
+
+app.delete('/api/favorites/:type/:id', asyncRoute(async (req, res) => {
+  const user = await authenticatedUser(req);
+  if (!user) {
+    res.status(401).json({ error: 'Faça login para remover favoritos.' });
+    return;
+  }
+  const type = z.enum(['services', 'stores']).safeParse(req.params.type);
+  const id = (type.success && type.data === 'services' ? z.string().uuid() : z.string().min(1).max(254))
+    .safeParse(req.params.id);
+  if (!type.success || !id.success) {
+    res.status(400).json({ error: 'Favorito inválido.' });
+    return;
+  }
+  const { favoritesTable, foreignKey } = favoriteTypes[type.data];
+  await pool.query(`DELETE FROM ${favoritesTable} WHERE user_id = $1 AND ${foreignKey} = $2`, [user.id, id.data]);
+  res.status(204).end();
+}));
+
 app.patch('/api/stores/profile', asyncRoute(async (req, res) => {
   const user = await authenticatedUser(req);
   if (!user) {
